@@ -13,6 +13,11 @@ service cloud.firestore {
       allow read: if request.auth != null && request.auth.token.email.lower() == email;
       allow write: if false;
     }
+    // 앱 설정(캘린더 연결 주소 등): 등록된 선생님은 읽기만, 수정은 Firebase 콘솔에서만
+    match /config/{docId} {
+      allow read: if allowed();
+      allow write: if false;
+    }
     // 업무(tasks), 직접 입력한 일정(events), 3단계 게시판(notes, requests)
     match /{col}/{docId} {
       allow read, write: if allowed() && col in ['tasks', 'events', 'notes', 'requests'];

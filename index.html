@@ -210,7 +210,7 @@ main{max-width:1240px;margin:0 auto;padding:20px max(4vw,16px) 48px}
 /* ===== 설정값: 운영 시 이 부분만 바꾸면 됩니다 ===== */
 const CONFIG = {
   // 로그인 허용: Firebase Firestore 'members'에 등록된 주소만 (gmail·icedu.kr 모두)
-  calendars: [                    // 불러올 구글 캘린더 (화면에서 켜고 끌 수 있음)
+  calendars: [                    // 화면에 표시할 캘린더 이름과 기본 색 (실제 불러오기는 calendar-feed.gs)
     {id:'i14ugoo2000et13j5rtuv36kdo@group.calendar.google.com', name:'2026 6학년'},
     {id:'sr09up8mobc8dkn8a98ll0ret0@group.calendar.google.com', name:'학교업무', cat:'school'},
     {id:'c_58a5ac2ec95d1bfab2c243490bd8e74d69c063ec9ea821fc0efe22e3da70b218@group.calendar.google.com', name:'2026 송원초', cat:'school'}
@@ -293,6 +293,7 @@ async function firebaseStore(){
   const col = F.collection(db,'tasks');
   return {
     auth, A,
+    async appConfig(){ try{ const d = await F.getDoc(F.doc(db,'config','app')); return d.exists() ? d.data() : null; }catch{ return null; } },
     async member(email){ try{ const d = await F.getDoc(F.doc(db,'members',email)); return d.exists() ? (d.data()||{}) : null; }catch{ return null; } },
     start(cb){
       F.onSnapshot(col, s => { tasks = s.docs.map(d=>({id:d.id,...d.data()})); cb(); }, e => note('업무 목록을 불러오지 못했습니다. 허용된 계정인지 확인해 주세요.'));
@@ -563,52 +564,42 @@ $('#next').onclick = () => move(1);
 $('#today').onclick = () => { cursor = today(); selected = today(); render(); };
 $('#legend').innerHTML = Object.values(CATS).map(([n,v]) => `<span><i class="dot" style="--c:var(${v})"></i>${esc(n)}</span>`).join('');
 
-/* ===== 로그인 + 캘린더 (CONFIG.firebase를 넣으면 작동) ===== */
-let token = ss('get'), fb = null;
-function ss(op, v){ try{ if(op==='set') sessionStorage.setItem('gs-tok', JSON.stringify({v, exp:Date.now()+50*60e3})); else { const o = JSON.parse(sessionStorage.getItem('gs-tok')||'null'); return o && o.exp > Date.now() ? o.v : null; } }catch{ return null; } }
-let memberInfo = null;
+/* ===== 로그인 + 캘린더 =====
+   캘린더는 관리자 계정의 Apps Script(calendar-feed.gs)가 내보내는 주소에서 자동으로 읽습니다.
+   주소와 열쇠는 공개 코드가 아니라 Firestore config/app 문서(calendarUrl, calendarKey)에 둡니다. */
+let fb = null, memberInfo = null, feed = null;
 const allowed = async email => { memberInfo = await fb.member(String(email||'').toLowerCase()); return !!memberInfo; };
 async function login(){
   const {auth, A} = fb, p = new A.GoogleAuthProvider();
-  if(CONFIG.calendars.length) p.addScope('https://www.googleapis.com/auth/calendar.readonly');
   p.setCustomParameters({prompt:'select_account'});
-  const r = await A.signInWithPopup(auth, p);
-  token = A.GoogleAuthProvider.credentialFromResult(r)?.accessToken || null;
-  if(token) ss('set', token);
-  await loadCalendar();
+  await A.signInWithPopup(auth, p);
 }
 const PFX = {학년:'grade',수업:'grade',강당:'grade',안내:'grade',학교:'school',행사:'school',회의:'meet',협의:'meet',제출:'due',마감:'due',휴일:'off'};
 const STRIP = ['학년','학교','행사','회의','제출','마감','휴일'];
+function mapFeed(list){
+  const dcat = Object.fromEntries(CONFIG.calendars.map(c=>[c.name, c.cat]));
+  return (list||[]).map(it => {
+    const m = /^\s*\[([^\]]+)\]\s*/.exec(it.title||'');
+    const sd = String(it.start).slice(0,10), ed = String(it.end||it.start).slice(0,10);
+    return {cal:it.cal, d:sd, e:ed>sd?ed:'', t:it.allDay?'':String(it.start).slice(11,16), cat:(m && PFX[m[1]]) || dcat[it.cal] || 'grade',
+      title:(it.title||'(제목 없음)').replace(m && STRIP.includes(m[1]) ? m[0] : '', ''), place:it.place||'', memo:it.memo||''};
+  });
+}
+function showCal(data, fromCache){
+  calEvents = mapFeed(data.events); renderCalToggles(); render();
+  const at = data.updated ? new Date(data.updated) : null;
+  note(`구글 캘린더 일정과 업무 마감일입니다.${at?` (캘린더 ${at.getMonth()+1}/${at.getDate()} ${pad(at.getHours())}:${pad(at.getMinutes())} 기준${fromCache?', 새로 불러오는 중…':''})`:''}`);
+}
 async function loadCalendar(){
-  if(!token || !CONFIG.calendars.length) return;
-  const q = new URLSearchParams({timeMin:add(today(),-120).toISOString(),timeMax:add(today(),240).toISOString(),singleEvents:'true',orderBy:'startTime',maxResults:'2500'});
-  const out = [];
-  const fails = [];
-  for(const {id, name, cat:dcat} of CONFIG.calendars){
-    const r = await fetch(`https://www.googleapis.com/calendar/v3/calendars/${encodeURIComponent(id)}/events?${q}`,{headers:{Authorization:'Bearer '+token}});
-    if(r.status===401){ token = null; ss('set', null); $('#loginBtn').textContent = '캘린더 불러오기'; note('캘린더 연결이 만료되었습니다. 「캘린더 불러오기」를 눌러 주세요.'); return; }
-    if(!r.ok){
-      let why = ''; try{ const j = await r.json(); why = (j.error?.errors?.[0]?.reason || j.error?.status || '') + ' ' + (j.error?.message || ''); }catch{}
-      const msg = /accessNotConfigured|SERVICE_DISABLED|has not been used|is disabled/i.test(why) ? 'Google Cloud에서 Calendar API가 아직 켜져 있지 않습니다. 「사용」을 누른 뒤 몇 분 후 다시 시도해 주세요.'
-        : /insufficient|ACCESS_TOKEN_SCOPE|PERMISSION_DENIED/i.test(why) && r.status===403 ? '캘린더 보기 권한이 허용되지 않았습니다. 「캘린더 불러오기」를 다시 누르고, 구글 창에서 캘린더 항목에 체크해 주세요.'
-        : r.status===404 ? '이 계정에서 「2026 6학년」 캘린더를 찾을 수 없습니다. 캘린더가 이 계정에 공유되어 있는지 확인해 주세요.'
-        : '캘린더를 불러오지 못했습니다.';
-      if(r.status===403){ token = null; ss('set', null); $('#loginBtn').textContent = '캘린더 불러오기'; }
-      if(r.status===404){ fails.push(name); continue; }
-      note(`${msg} (오류 ${r.status}: ${why.trim().slice(0,120)})`); return;
-    }
-    for(const it of (await r.json()).items||[]){
-      if(it.status==='cancelled') continue;
-      const m = /^\s*\[([^\]]+)\]\s*/.exec(it.summary||'');
-      const cat = (m && PFX[m[1]]) || dcat || 'grade';
-      const all = !!it.start.date, sd = all ? it.start.date : key(new Date(it.start.dateTime));
-      const ed = all ? key(add(parse(it.end.date),-1)) : key(new Date(it.end.dateTime));
-      const title = (it.summary||'(제목 없음)').replace(m && STRIP.includes(m[1]) ? m[0] : '', '');
-      out.push({cal:name, d:sd, e:ed!==sd?ed:'', t:all?'':new Date(it.start.dateTime).toTimeString().slice(0,5), title, cat, place:it.location||'', memo:it.description||''});
-    }
-  }
-  calEvents = out; $('#loginBtn').textContent = '일정 새로고침';
-  note(fails.length ? `「${fails.join('」, 「')}」 캘린더는 이 계정에 공유되어 있지 않아 빠졌습니다.` : '구글 캘린더 일정과 업무 마감일입니다.'); renderCalToggles(); render();
+  if(!feed?.calendarUrl) { note('캘린더 연결 주소가 아직 등록되지 않았습니다. 관리자 설정이 필요합니다.'); return; }
+  $('#loginBtn').disabled = true;
+  try{
+    const r = await fetch(`${feed.calendarUrl}?k=${encodeURIComponent(feed.calendarKey||'')}`);
+    const data = await r.json();
+    if(data.error) throw new Error(data.error);
+    ls.set('gs-calcache', data); showCal(data, false);
+  }catch(e){ note('캘린더를 불러오지 못했습니다. 잠시 후 「일정 새로고침」을 눌러 주세요. (' + String(e.message||e).slice(0,80) + ')'); }
+  $('#loginBtn').disabled = false;
 }
 async function boot(){
   if(!CONFIG.firebase){
@@ -617,19 +608,18 @@ async function boot(){
   }
   calEvents = []; note('불러오는 중…'); route();
   fb = await firebaseStore();
-  $('#loginBtn').onclick = () => (fb.auth.currentUser ? (token ? loadCalendar() : login()) : login()).catch(e=>note('로그인하지 못했습니다: '+(e.code||e.message)));
+  $('#loginBtn').onclick = () => (fb.auth.currentUser ? loadCalendar() : login()).catch(e=>note('로그인하지 못했습니다: '+(e.code||e.message)));
   fb.A.onAuthStateChanged(fb.auth, async u => {
-    if(!u){ $('#myCls').closest('label').hidden = false; $('#loginBtn').hidden = false; $('#whoText').textContent = '로그인해 주세요'; $('#loginBtn').textContent = '구글 계정으로 로그인'; tasks = []; calEvents = []; render(); return; }
+    if(!u){ $('#myCls').closest('label').hidden = false; $('#whoText').textContent = '로그인해 주세요'; $('#loginBtn').textContent = '구글 계정으로 로그인'; tasks = []; calEvents = []; renderCalToggles(); note('구글 계정으로 로그인해 주세요.'); render(); return; }
     if(!(await allowed(u.email))){ await fb.A.signOut(fb.auth); note('등록되지 않은 계정입니다. 6학년 업무 공유 관리자에게 등록을 요청해 주세요.'); return; }
     me.name = u.displayName || ''; me.email = u.email;
     const mc = memberInfo && typeof memberInfo.name==='string' ? memberInfo.name.trim() : '';
     if(mc){ me.cls = mc; $('#myCls').closest('label').hidden = true; }
     $('#whoText').textContent = (mc ? mc + ' · ' : '') + (u.displayName || u.email);
-    $('#loginBtn').textContent = token ? '일정 새로고침' : '캘린더 불러오기';
-    $('#loginBtn').hidden = !CONFIG.calendars.length;
+    $('#loginBtn').textContent = '일정 새로고침';
     Store = fb; Store.start(rerender);
-    note(CONFIG.calendars.length && !token ? '학년 캘린더 일정을 보시려면 오른쪽 위 「캘린더 불러오기」를 눌러 주세요.' : '업무와 체크는 모든 선생님께 실시간으로 공유됩니다.');
-    if(token) loadCalendar();
+    const cached = ls.get('gs-calcache', null); if(cached) showCal(cached, true);
+    feed = await fb.appConfig(); loadCalendar();
   });
 }
 boot();
