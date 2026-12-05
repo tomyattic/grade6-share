@@ -282,7 +282,7 @@ async function firebaseStore(){
 
 /* ===== 사용자 ===== */
 let me = {name:'', cls: ls.get('gs-cls','3반'), email:''};
-const myName = () => me.name || `${me.cls} 선생님`;
+const myName = () => me.name ? `${me.cls} ${me.name}` : `${me.cls} 선생님`;
 $('#myCls').innerHTML = CONFIG.classes.map(c=>`<option${c===me.cls?' selected':''}>${esc(c)}</option>`).join('');
 $('#myCls').onchange = e => { me.cls = e.target.value; ls.set('gs-cls', me.cls); };
 const note = s => $('#note').textContent = s;
@@ -488,11 +488,12 @@ async function boot(){
   fb = await firebaseStore();
   $('#loginBtn').onclick = () => fb.auth.currentUser ? (token ? loadCalendar() : login()) : login().catch(e=>note('로그인하지 못했습니다: '+e.code));
   fb.A.onAuthStateChanged(fb.auth, async u => {
-    if(!u){ $('#whoText').textContent = '로그인해 주세요'; $('#loginBtn').textContent = '구글 계정으로 로그인'; tasks = []; render(); return; }
+    if(!u){ $('#loginBtn').hidden = false; $('#whoText').textContent = '로그인해 주세요'; $('#loginBtn').textContent = '구글 계정으로 로그인'; tasks = []; render(); return; }
     if(!(await allowed(u.email))){ await fb.A.signOut(fb.auth); note('허용된 계정이 아닙니다. 학교 계정으로 로그인해 주세요.'); return; }
     me.name = u.displayName || ''; me.email = u.email;
     $('#whoText').textContent = u.displayName || u.email;
     $('#loginBtn').textContent = token ? '일정 새로고침' : '캘린더 불러오기';
+    $('#loginBtn').hidden = !CONFIG.calendarId;
     Store = fb; Store.start(rerender); note(CONFIG.calendarId ? '캘린더 일정을 보시려면 「캘린더 불러오기」를 눌러 주세요.' : '업무와 체크는 모든 선생님께 실시간으로 공유됩니다.');
   });
 }
