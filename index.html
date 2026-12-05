@@ -47,6 +47,9 @@ main{max-width:1240px;margin:0 auto;padding:20px max(4vw,16px) 48px}
 .step{display:flex;gap:6px}.step .btn{padding:0 14px}
 .legend{display:flex;flex-wrap:wrap;gap:6px 16px;font-size:13px;color:var(--mute);margin:-6px 0 18px}
 .legend span{display:inline-flex;align-items:center;gap:6px}
+.caltog label{display:inline-flex;align-items:center;gap:6px;min-height:32px;cursor:pointer;color:var(--ink)}
+.caltog input{min-height:0;width:18px;height:18px;accent-color:var(--red)}
+.caltog span{font-weight:700}
 .dot{width:10px;height:10px;border-radius:50%;flex:none;background:var(--c)}
 .note{font-size:13px;color:var(--mute);border-left:3px solid var(--red);padding:2px 0 2px 10px;margin:0 0 18px}
 .empty{font-size:13px;color:var(--mute)}
@@ -195,6 +198,7 @@ main{max-width:1240px;margin:0 auto;padding:20px max(4vw,16px) 48px}
    </div>
   </div>
   <div class="legend" id="legend"></div>
+  <div class="legend caltog" id="calToggles"></div>
  </div>
  <p class="note" id="note">미리보기입니다. 일정은 샘플이고, 업무 체크와 메모는 이 기기에만 저장됩니다.</p>
  <section id="view" aria-live="polite"></section>
@@ -205,7 +209,11 @@ main{max-width:1240px;margin:0 auto;padding:20px max(4vw,16px) 48px}
 /* ===== 설정값: 운영 시 이 부분만 바꾸면 됩니다 ===== */
 const CONFIG = {
   // 로그인 허용: Firebase Firestore 'members'에 등록된 주소만 (gmail·icedu.kr 모두)
-  calendarIds: ['i14ugoo2000et13j5rtuv36kdo@group.calendar.google.com'],  // 「2026 6학년」 캘린더 (여러 개 가능)
+  calendars: [                    // 불러올 구글 캘린더 (화면에서 켜고 끌 수 있음)
+    {id:'i14ugoo2000et13j5rtuv36kdo@group.calendar.google.com', name:'2026 6학년'},
+    {id:'sr09up8mobc8dkn8a98ll0ret0@group.calendar.google.com', name:'학교업무', cat:'school'},
+    {id:'c_58a5ac2ec95d1bfab2c243490bd8e74d69c063ec9ea821fc0efe22e3da70b218@group.calendar.google.com', name:'2026 송원초', cat:'school'}
+  ],
   // 올해 시범 사용 계정은 Firebase 콘솔의 Firestore 'members' 모음에 이메일 주소를 문서 ID로 추가합니다.
   firebase: {                     // Firebase 웹앱 설정값. null이면 미리보기(이 기기에만 저장)
     apiKey: "AIzaSyDR4P3iOMCzPo-1q6tVZFbSB54iu4ge8Vs",
@@ -307,9 +315,14 @@ $('#myCls').onchange = e => { me.cls = e.target.value; ls.set('gs-cls', me.cls);
 const note = s => $('#note').textContent = s;
 
 /* ===== 달력 ===== */
+let calOff = ls.get('gs-caloff', []);
+function renderCalToggles(){
+  const box = $('#calToggles'); if(!box) return;
+  box.innerHTML = calEvents.some(e=>e.cal) ? '<span>캘린더</span>' + CONFIG.calendars.map(c=>`<label><input type="checkbox" data-cal="${esc(c.name)}"${calOff.includes(c.name)?'':' checked'}> ${esc(c.name)}</label>`).join('') : '';
+}
 let view = 'week', cursor = today(), selected = today(), shown = [], filter = 'doing';
 function allEvents(){
-  return calEvents.concat(myEvents.map(e=>({...e, own:true})), tasks.filter(t=>t.due).map(t=>({d:t.due,title:t.title,cat:'due',taskId:t.id})));
+  return calEvents.filter(e => !e.cal || !calOff.includes(e.cal)).concat(myEvents.map(e=>({...e, own:true})), tasks.filter(t=>t.due).map(t=>({d:t.due,title:t.title,cat:'due',taskId:t.id})));
 }
 function eventsOn(d){
   const k = key(d);
@@ -367,6 +380,7 @@ function openEv(e){
   const period = `${ds.getMonth()+1}월 ${ds.getDate()}일 (${WD[ds.getDay()]})` + (de?` – ${de.getMonth()+1}월 ${de.getDate()}일 (${WD[de.getDay()]})`:'');
   let rows = `<dt>날짜</dt><dd>${esc(period)}</dd><dt>시간</dt><dd>${esc(e.t || (t?'마감일':'종일'))}</dd>`;
   if(e.place) rows += `<dt>장소</dt><dd>${esc(e.place)}</dd>`;
+  if(e.cal) rows += `<dt>캘린더</dt><dd>${esc(e.cal)}</dd>`;
   if(t){
     const s = ST[t.status]||ST.ready, n = Object.keys(t.checks||{}).length;
     rows += `<dt>상태</dt><dd><span class="pill" style="--sc:var(${s[1]})">${s[0]}</span></dd><dt>담당</dt><dd>${esc(t.owner||'-')}</dd><dt>반별 체크</dt><dd>${n} / ${CONFIG.classes.length}반</dd>`;
@@ -542,6 +556,7 @@ function move(n){
   else { cursor = new Date(cursor.getFullYear(), cursor.getMonth()+n, 1); selected = cursor; }
   render();
 }
+$('#calToggles').addEventListener('change', ev => { const c = ev.target.dataset.cal; if(!c) return; calOff = ev.target.checked ? calOff.filter(x=>x!==c) : [...calOff, c]; ls.set('gs-caloff', calOff); render(); });
 $('#prev').onclick = () => move(-1);
 $('#next').onclick = () => move(1);
 $('#today').onclick = () => { cursor = today(); selected = today(); render(); };
@@ -554,7 +569,7 @@ let memberInfo = null;
 const allowed = async email => { memberInfo = await fb.member(String(email||'').toLowerCase()); return !!memberInfo; };
 async function login(){
   const {auth, A} = fb, p = new A.GoogleAuthProvider();
-  if(CONFIG.calendarIds.length) p.addScope('https://www.googleapis.com/auth/calendar.readonly');
+  if(CONFIG.calendars.length) p.addScope('https://www.googleapis.com/auth/calendar.readonly');
   p.setCustomParameters({prompt:'select_account'});
   const r = await A.signInWithPopup(auth, p);
   token = A.GoogleAuthProvider.credentialFromResult(r)?.accessToken || null;
@@ -564,10 +579,11 @@ async function login(){
 const PFX = {학년:'grade',수업:'grade',강당:'grade',안내:'grade',학교:'school',행사:'school',회의:'meet',협의:'meet',제출:'due',마감:'due',휴일:'off'};
 const STRIP = ['학년','학교','행사','회의','제출','마감','휴일'];
 async function loadCalendar(){
-  if(!token || !CONFIG.calendarIds.length) return;
+  if(!token || !CONFIG.calendars.length) return;
   const q = new URLSearchParams({timeMin:add(today(),-120).toISOString(),timeMax:add(today(),240).toISOString(),singleEvents:'true',orderBy:'startTime',maxResults:'2500'});
   const out = [];
-  for(const id of CONFIG.calendarIds){
+  const fails = [];
+  for(const {id, name, cat:dcat} of CONFIG.calendars){
     const r = await fetch(`https://www.googleapis.com/calendar/v3/calendars/${encodeURIComponent(id)}/events?${q}`,{headers:{Authorization:'Bearer '+token}});
     if(r.status===401){ token = null; ss('set', null); $('#loginBtn').textContent = '캘린더 불러오기'; note('캘린더 연결이 만료되었습니다. 「캘린더 불러오기」를 눌러 주세요.'); return; }
     if(!r.ok){
@@ -577,20 +593,21 @@ async function loadCalendar(){
         : r.status===404 ? '이 계정에서 「2026 6학년」 캘린더를 찾을 수 없습니다. 캘린더가 이 계정에 공유되어 있는지 확인해 주세요.'
         : '캘린더를 불러오지 못했습니다.';
       if(r.status===403){ token = null; ss('set', null); $('#loginBtn').textContent = '캘린더 불러오기'; }
+      if(r.status===404){ fails.push(name); continue; }
       note(`${msg} (오류 ${r.status}: ${why.trim().slice(0,120)})`); return;
     }
     for(const it of (await r.json()).items||[]){
       if(it.status==='cancelled') continue;
       const m = /^\s*\[([^\]]+)\]\s*/.exec(it.summary||'');
-      const cat = (m && PFX[m[1]]) || 'grade';
+      const cat = (m && PFX[m[1]]) || dcat || 'grade';
       const all = !!it.start.date, sd = all ? it.start.date : key(new Date(it.start.dateTime));
       const ed = all ? key(add(parse(it.end.date),-1)) : key(new Date(it.end.dateTime));
       const title = (it.summary||'(제목 없음)').replace(m && STRIP.includes(m[1]) ? m[0] : '', '');
-      out.push({d:sd, e:ed!==sd?ed:'', t:all?'':new Date(it.start.dateTime).toTimeString().slice(0,5), title, cat, place:it.location||'', memo:it.description||''});
+      out.push({cal:name, d:sd, e:ed!==sd?ed:'', t:all?'':new Date(it.start.dateTime).toTimeString().slice(0,5), title, cat, place:it.location||'', memo:it.description||''});
     }
   }
   calEvents = out; $('#loginBtn').textContent = '일정 새로고침';
-  note('학년 구글 캘린더 일정과 업무 마감일입니다.'); render();
+  note(fails.length ? `「${fails.join('」, 「')}」 캘린더는 이 계정에 공유되어 있지 않아 빠졌습니다.` : '구글 캘린더 일정과 업무 마감일입니다.'); renderCalToggles(); render();
 }
 async function boot(){
   if(!CONFIG.firebase){
@@ -608,9 +625,9 @@ async function boot(){
     if(mc){ me.cls = mc; $('#myCls').closest('label').hidden = true; }
     $('#whoText').textContent = (mc ? mc + ' · ' : '') + (u.displayName || u.email);
     $('#loginBtn').textContent = token ? '일정 새로고침' : '캘린더 불러오기';
-    $('#loginBtn').hidden = !CONFIG.calendarIds.length;
+    $('#loginBtn').hidden = !CONFIG.calendars.length;
     Store = fb; Store.start(rerender);
-    note(CONFIG.calendarIds.length && !token ? '학년 캘린더 일정을 보시려면 오른쪽 위 「캘린더 불러오기」를 눌러 주세요.' : '업무와 체크는 모든 선생님께 실시간으로 공유됩니다.');
+    note(CONFIG.calendars.length && !token ? '학년 캘린더 일정을 보시려면 오른쪽 위 「캘린더 불러오기」를 눌러 주세요.' : '업무와 체크는 모든 선생님께 실시간으로 공유됩니다.');
     if(token) loadCalendar();
   });
 }
