@@ -51,9 +51,11 @@ main{max-width:1240px;margin:0 auto;padding:20px max(4vw,16px) 48px}
 .note{font-size:13px;color:var(--mute);border-left:3px solid var(--red);padding:2px 0 2px 10px;margin:0 0 18px}
 .empty{font-size:13px;color:var(--mute)}
 /* 주간 */
-.week{display:grid;grid-template-columns:repeat(5,minmax(0,1fr)) repeat(2,minmax(0,.62fr));border-top:2px solid var(--ink)}
+.week{display:grid;grid-template-columns:minmax(0,.62fr) repeat(5,minmax(0,1fr)) minmax(0,.62fr);border-top:2px solid var(--ink)}
+.week.mon{grid-template-columns:repeat(5,minmax(0,1fr)) repeat(2,minmax(0,.62fr))}
 .day{border-right:1px solid var(--line);padding:10px 10px 16px;min-height:300px}
 .day:last-child{border-right:0}
+.formbtns{display:flex;gap:8px;justify-content:flex-end;margin-top:20px}
 .day.wkend{background:var(--soft)}
 .dh{display:flex;flex-wrap:wrap;align-items:baseline;gap:0 8px;margin-bottom:10px}
 .dh .num{font-size:40px;line-height:1}
@@ -206,7 +208,7 @@ const CONFIG = {
     appId: "1:201824766317:web:5a89b7b21ad1f243aef264"
   },
   classes: ['1반','2반','3반','4반','5반','6반'],
-  weekStartsMonday: true
+  weekStartsMonday: false         // false면 일요일부터 시작
 };
 /* ================================================ */
 const CATS = {grade:['학년 업무','--c-grade'],school:['학교 행사','--c-school'],meet:['회의','--c-meet'],due:['마감','--c-due'],off:['휴일','--c-off']};
@@ -310,7 +312,7 @@ function evBtn(e){
 function renderWeek(){
   const s = weekStart(cursor), t = key(today()), e6 = add(s,6);
   $('#range').textContent = `${s.getMonth()+1}월 ${s.getDate()}일 – ${e6.getMonth()!==s.getMonth()?(e6.getMonth()+1)+'월 ':''}${e6.getDate()}일`;
-  let h = '<div class="week">';
+  let h = `<div class="week${CONFIG.weekStartsMonday?' mon':''}">`;
   for(let i=0;i<7;i++){
     const d = add(s,i), list = eventsOn(d), w = d.getDay();
     const cls = ['day', w===0||w===6?'wkend':'', w===0?'sun':'', key(d)===t?'today':'', isOff(d)?'off':''].join(' ');
@@ -372,13 +374,34 @@ function renderTasks(){
     h += `<section class="col${k===filter?' show':''}" style="--sc:var(${v})"><h3>${n} <span>${list.length}</span></h3>${list.length?list.map(tcard).join(''):'<p class="empty">없음</p>'}</section>`;
   }
   $('#view').innerHTML = h + '</div>';
-  $('#newTask').onclick = async () => {
+  $('#newTask').onclick = () => { location.hash = 'task-new'; };
+}
+
+/* ===== 새 업무 입력 (저장을 눌러야 만들어짐) ===== */
+function renderNewTask(){
+  let st = 'ready';
+  $('#view').innerHTML = `<form class="tpage" id="nForm"><a class="back" href="#tasks">‹ 업무 목록</a>
+   <input class="ttitle" id="nTitle" placeholder="업무 제목" aria-label="업무 제목" required>
+   <div class="seg" id="nSeg"></div>
+   <div class="fields"><label>마감일<input type="date" id="nDue"></label><label>담당<input id="nOwner" value="${esc(me.cls)}" placeholder="예: 3반"></label></div>
+   <div class="blk"><label for="nMemo">메모</label><textarea id="nMemo" rows="5" placeholder="진행 내용, 준비물, 참고 사항을 적어 주세요."></textarea></div>
+   <p class="saved" id="nMsg"></p>
+   <div class="formbtns"><a class="btn" href="#tasks" style="display:inline-flex;align-items:center;text-decoration:none;color:inherit">취소</a><button class="btn fill" type="submit" id="nSave">저장</button></div></form>`;
+  const seg = () => $('#nSeg').innerHTML = Object.entries(ST).map(([k,[n,v]])=>`<button type="button" data-s="${k}" style="--sc:var(${v})" aria-pressed="${st===k}">${n}</button>`).join('');
+  seg(); $('#nSeg').onclick = e => { const b = e.target.closest('[data-s]'); if(b){ st = b.dataset.s; seg(); } };
+  $('#nTitle').focus();
+  $('#nForm').onsubmit = async e => {
+    e.preventDefault();
+    const title = $('#nTitle').value.trim();
+    if(!title){ $('#nMsg').textContent = '업무 제목을 적어 주세요.'; $('#nTitle').focus(); return; }
+    $('#nSave').disabled = true; $('#nMsg').textContent = '저장 중…';
     const id = 't' + Date.now().toString(36);
-    await Store.create({id,title:'새 업무',status:'ready',due:'',owner:me.cls,memo:'',checks:{},comments:[],createdBy:myName(),createdAt:stamp()});
-    location.hash = 'task-' + id; newId = id;
+    try{
+      await Store.create({id,title,status:st,due:$('#nDue').value,owner:$('#nOwner').value.trim(),memo:$('#nMemo').value,checks:{},comments:[],createdBy:myName(),createdAt:stamp()});
+      location.hash = 'task-' + id;
+    }catch(err){ $('#nSave').disabled = false; $('#nMsg').textContent = '저장하지 못했습니다. 다시 눌러 주세요.'; }
   };
 }
-let newId = null;
 
 /* ===== 업무 페이지 ===== */
 function renderTask(id){
@@ -408,7 +431,6 @@ function renderTask(id){
   $('#tDel').onclick = () => { $('#tDanger').innerHTML = `<span>이 업무를 삭제할까요? 되돌릴 수 없습니다.</span><button class="btn warn" id="tDelY" type="button">삭제</button><button class="btn" id="tDelN" type="button">취소</button>`;
     $('#tDelY').onclick = () => Store.remove(id).then(()=>{ location.hash='tasks'; });
     $('#tDelN').onclick = () => renderTask(id); };
-  if(newId===id){ newId=null; $('#tTitle').select(); }
 }
 function refreshTaskParts(t){
   $('#tSeg').innerHTML = Object.entries(ST).map(([k,[n,v]])=>`<button type="button" data-s="${k}" style="--sc:var(${v})" aria-pressed="${t.status===k}">${n}</button>`).join('');
@@ -426,7 +448,7 @@ function render(){
   $('#calTop').style.display = cal ? '' : 'none';
   shown = [];
   document.querySelectorAll('nav.tabs a[id]').forEach(a => a.setAttribute('aria-current', a.id==='tab-'+(view.startsWith('task-')?'tasks':view) ? 'page' : 'false'));
-  if(view==='week') renderWeek(); else if(view==='month') renderMonth(); else if(view==='tasks') renderTasks(); else renderTask(view.slice(5));
+  if(view==='week') renderWeek(); else if(view==='month') renderMonth(); else if(view==='tasks') renderTasks(); else if(view==='task-new'){ if(!$('#nForm')) renderNewTask(); } else renderTask(view.slice(5));
 }
 const rerender = () => render();
 function route(){ const h = location.hash.slice(1); view = /^(week|month|tasks|task-[\w-]+)$/.test(h) ? h : 'week'; closeEv(); if(!view.startsWith('task-')) delete $('#view').dataset.task; render(); scrollTo(0,0); }
