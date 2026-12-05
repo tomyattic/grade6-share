@@ -1,0 +1,495 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>6학년 업무 공유</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@112,800&family=Noto+Sans+KR:wght@400;500;700;800&display=swap" rel="stylesheet">
+<style>
+/* VOICE: 차분한 학년 업무 수첩. 한눈에 이번 주가 읽히는 시간표.
+   IDEA: 교무실 벽에 붙는 학년 주간 시간표 + 다이어리 월간 면 + 업무 카드.
+   PICTURE: 달력 자체. 큰 날짜 숫자가 왼쪽에 걸리는 주간 목록, 7칸 월간 격자, <준비><진행><완료> 3단 보드.
+   COLOUR and TYPE: 흰 바탕, 검정, 신호 빨강(오늘·마감), 회색 하나. Archivo 숫자 + Noto Sans KR.
+   LAYOUT: 굵은 윗줄, 왼쪽 정렬, 휴대폰에서는 한 줄 목록으로 쌓임. */
+:root{color-scheme:light dark;
+ --bg:light-dark(#fff,#0e0e0e);--ink:light-dark(#111,#f2f2f2);--mute:light-dark(#6b6b6b,#a3a3a3);
+ --line:light-dark(#e3e3e3,#2a2a2a);--soft:light-dark(#f4f4f4,#1a1a1a);--red:light-dark(#e4002b,#ff4d67);
+ --c-grade:light-dark(#111,#f2f2f2);--c-school:light-dark(#2f6fde,#7aa7ff);--c-meet:light-dark(#7a7a7a,#9a9a9a);
+ --c-due:var(--red);--c-off:light-dark(#b8b8b8,#555);
+ --s-ready:light-dark(#7a7a7a,#9a9a9a);--s-doing:light-dark(#2f6fde,#7aa7ff);--s-done:light-dark(#111,#f2f2f2)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "Noto Sans KR",system-ui,sans-serif;overflow-x:clip}
+.num{font-family:Archivo,"Noto Sans KR",sans-serif;font-stretch:112%;font-weight:800;font-variant-numeric:tabular-nums}
+button,input,select,textarea{font:inherit;color:inherit}
+button{background:none;border:0;cursor:pointer}
+input,select,textarea{font-size:16px;background:var(--bg);border:1px solid var(--line);border-radius:2px;padding:9px 10px;min-height:44px}
+textarea{width:100%;resize:vertical;line-height:1.55}
+:focus-visible{outline:3px solid var(--red);outline-offset:2px}
+header{border-top:8px solid var(--ink);padding:18px max(4vw,16px) 0;max-width:1240px;margin:0 auto}
+.top{display:flex;flex-wrap:wrap;align-items:center;gap:12px 20px;justify-content:space-between}
+h1{font-size:clamp(26px,4vw,40px);line-height:1.05;margin:0;font-weight:800;letter-spacing:-.02em}
+.who{display:flex;flex-wrap:wrap;align-items:center;gap:8px 10px;font-size:14px;color:var(--mute)}
+.who select{min-height:40px;padding:6px 8px;font-size:15px}
+.btn{min-height:44px;padding:0 16px;border:2px solid var(--ink);border-radius:2px;font-weight:700;font-size:15px;white-space:nowrap}
+.btn.fill{background:var(--ink);color:var(--bg)}
+.btn.warn{border-color:var(--red);color:var(--red)}
+.btn:disabled{opacity:.45;cursor:default}
+nav.tabs{display:flex;gap:4px;margin-top:18px;border-bottom:2px solid var(--ink);overflow-x:auto}
+nav.tabs a{flex:none;padding:10px 16px;min-height:44px;text-decoration:none;color:var(--mute);font-weight:700;border-bottom:4px solid transparent;margin-bottom:-2px}
+nav.tabs a[aria-current=page]{color:var(--ink);border-color:var(--red)}
+nav.tabs a.soon{opacity:.5;pointer-events:none}
+nav.tabs small{font-weight:500;font-size:12px;margin-left:4px}
+main{max-width:1240px;margin:0 auto;padding:20px max(4vw,16px) 48px}
+.bar{display:flex;flex-wrap:wrap;align-items:center;gap:10px 16px;margin-bottom:18px}
+.range{font-size:clamp(22px,3vw,30px);line-height:1.1;margin:0 auto 0 0;font-weight:800}
+.step{display:flex;gap:6px}.step .btn{padding:0 14px}
+.legend{display:flex;flex-wrap:wrap;gap:6px 16px;font-size:13px;color:var(--mute);margin:-6px 0 18px}
+.legend span{display:inline-flex;align-items:center;gap:6px}
+.dot{width:10px;height:10px;border-radius:50%;flex:none;background:var(--c)}
+.note{font-size:13px;color:var(--mute);border-left:3px solid var(--red);padding:2px 0 2px 10px;margin:0 0 18px}
+.empty{font-size:13px;color:var(--mute)}
+/* 주간 */
+.week{display:grid;grid-template-columns:repeat(5,minmax(0,1fr)) repeat(2,minmax(0,.62fr));border-top:2px solid var(--ink)}
+.day{border-right:1px solid var(--line);padding:10px 10px 16px;min-height:300px}
+.day:last-child{border-right:0}
+.day.wkend{background:var(--soft)}
+.dh{display:flex;flex-wrap:wrap;align-items:baseline;gap:0 8px;margin-bottom:10px}
+.dh .num{font-size:40px;line-height:1}
+.dh .wd{font-weight:700;color:var(--mute);white-space:nowrap;font-size:14px}
+.day.today .dh .num,.day.today .dh .wd,.day.sun .wd,.day.off .wd{color:var(--red)}
+.ev{display:block;width:100%;text-align:left;padding:7px 8px 8px 10px;margin:0 0 6px;border-left:4px solid var(--c);background:var(--soft);border-radius:2px;font-size:14px;line-height:1.35}
+.day.wkend .ev{background:var(--bg)}
+.ev:hover,.chip:hover,.tcard:hover{outline:1px solid var(--c,var(--ink))}
+.ev b{display:block;font-weight:700}
+.ev .t{font-size:12.5px;color:var(--mute);white-space:nowrap}
+.ev .st{font-size:12px;font-weight:700;color:var(--sc)}
+/* 월간 */
+.mhead,.month{display:grid;grid-template-columns:repeat(7,minmax(0,1fr))}
+.mhead{border-top:2px solid var(--ink);font-size:13px;font-weight:700;color:var(--mute)}
+.mhead div{padding:8px 6px}.mhead div:first-child{color:var(--red)}
+.month{border-left:1px solid var(--line)}
+.cell{border-right:1px solid var(--line);border-bottom:1px solid var(--line);min-height:112px;padding:6px;display:flex;flex-direction:column;gap:3px;cursor:pointer}
+.cell.out{color:var(--mute);background:var(--soft)}
+.cell.sel{box-shadow:inset 0 0 0 2px var(--ink)}
+.cell .num{font-size:18px;line-height:1.1;align-self:flex-start;padding:1px 4px;margin:-1px -4px}
+.cell.sun .num,.cell.off .num{color:var(--red)}
+.cell.today .num{background:var(--red);color:#fff;border-radius:2px;margin:0}
+.chip{display:block;width:100%;text-align:left;font-size:12.5px;line-height:1.3;padding:2px 5px;border-left:3px solid var(--c);background:var(--soft);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.cell.out .chip{background:var(--bg)}
+.more{font-size:12px;color:var(--mute)}
+.chip:nth-of-type(n+5){display:none}
+.daylist{margin-top:22px;border-top:2px solid var(--ink);padding-top:14px}
+.daylist h3{margin:0 0 10px;font-size:20px}
+.row{display:grid;grid-template-columns:5.5em minmax(0,1fr);gap:12px;width:100%;text-align:left;padding:10px 0;border-bottom:1px solid var(--line)}
+.row .t{font-weight:700;white-space:nowrap}
+.row b{display:block}.row small{color:var(--mute);font-size:13px}
+/* 상세 카드 */
+.ov{position:fixed;inset:0;background:rgb(0 0 0/.45);display:none;align-items:flex-end;justify-content:center;padding:12px;z-index:9}
+.ov.on{display:flex}
+.card{background:var(--bg);color:var(--ink);width:min(480px,100%);border-radius:6px;overflow:hidden;max-height:88vh;display:flex;flex-direction:column;box-shadow:0 18px 50px rgb(0 0 0/.3)}
+.card-hd{display:grid;grid-template-columns:auto minmax(0,1fr);gap:16px;align-items:center;padding:18px 20px;border-top:8px solid var(--c);background:var(--soft)}
+.tile{text-align:center;min-width:64px;border-right:2px solid var(--line);padding-right:16px}
+.tile .num{display:block;font-size:44px;line-height:1}
+.tile small{display:block;font-weight:700;color:var(--mute);font-size:13px;white-space:nowrap}
+.tag{font-size:13px;font-weight:700;color:var(--c)}
+.card h2{font-size:22px;line-height:1.25;margin:2px 0 0}
+.card-bd{padding:16px 20px;overflow:auto}
+.card dl{display:grid;grid-template-columns:4.5em minmax(0,1fr);gap:8px 12px;margin:0}
+.card dt{color:var(--mute)}.card dd{margin:0;white-space:pre-wrap}
+.card-ft{display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end;padding:12px 20px 16px;border-top:1px solid var(--line)}
+.pill{display:inline-block;font-size:12.5px;font-weight:700;padding:1px 8px;border:1.5px solid var(--sc);color:var(--sc);border-radius:20px;white-space:nowrap}
+@media(min-width:700px){.ov{align-items:center}}
+/* 업무 */
+.board{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px}
+.col{border-top:4px solid var(--sc);padding-top:10px}
+.col h3{margin:0 0 10px;font-size:18px;display:flex;gap:8px;align-items:baseline}
+.col h3 span{font-size:14px;color:var(--mute)}
+.tcard{display:block;width:100%;text-align:left;background:var(--soft);padding:12px 14px;margin-bottom:8px;border-radius:2px}
+.tcard b{display:block;font-size:16px;line-height:1.35}
+.tcard .meta{display:flex;flex-wrap:wrap;gap:4px 12px;font-size:13px;color:var(--mute);margin-top:4px}
+.tcard .meta .d{color:var(--red);font-weight:700}
+.prog{height:5px;background:var(--line);margin-top:8px;border-radius:3px;overflow:hidden}
+.prog i{display:block;height:100%;background:var(--ink)}
+.filter{display:none;gap:4px;margin-bottom:12px}
+.filter button{flex:1;min-height:44px;border:2px solid var(--line);font-weight:700}
+.filter button[aria-pressed=true]{border-color:var(--ink);background:var(--ink);color:var(--bg)}
+.back{display:inline-block;color:var(--mute);text-decoration:none;font-weight:700;min-height:44px;padding:10px 0}
+.tpage{max-width:820px}
+.ttitle{width:100%;font-size:clamp(22px,3vw,30px);font-weight:800;border:0;border-bottom:2px solid var(--ink);padding:6px 0;border-radius:0}
+.seg{display:flex;gap:0;margin:16px 0}
+.seg button{flex:1;min-height:48px;border:2px solid var(--sc);color:var(--sc);font-weight:800;font-size:16px}
+.seg button+button{margin-left:-2px}
+.seg button[aria-pressed=true]{background:var(--sc);color:var(--bg)}
+.fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin-bottom:18px}
+.fields label,.blk>label{display:grid;gap:4px;font-size:14px;font-weight:700;color:var(--mute)}
+.blk{margin:22px 0}
+.blk h3{font-size:18px;margin:0 0 10px;display:flex;justify-content:space-between;align-items:baseline}
+.blk h3 small{font-size:14px;color:var(--mute);font-weight:500}
+.checks{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:6px}
+.ck{min-height:72px;border:2px solid var(--line);border-radius:2px;display:grid;place-items:center;align-content:center;gap:2px;padding:6px 2px}
+.ck b{font-size:16px}.ck small{font-size:11.5px;color:var(--mute);white-space:nowrap}
+.ck[aria-pressed=true]{border-color:var(--ink);background:var(--ink);color:var(--bg)}
+.ck[aria-pressed=true] small{color:inherit;opacity:.8}
+.cmt{border-bottom:1px solid var(--line);padding:10px 0}
+.cmt .by{font-size:13px;color:var(--mute)}.cmt .by b{color:var(--ink)}
+.cmt p{margin:2px 0 0;white-space:pre-wrap}
+.addc{display:grid;gap:8px;margin-top:12px}.addc .btn{justify-self:end}
+.saved{font-size:13px;color:var(--mute);min-height:1.5em}
+.danger{margin-top:36px;padding-top:16px;border-top:1px solid var(--line);display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+@media(max-width:900px){
+ .week{grid-template-columns:minmax(0,1fr)}
+ .day{display:grid;grid-template-columns:4.2em minmax(0,1fr);gap:12px;border-right:0;border-bottom:1px solid var(--line);min-height:0;padding:12px 4px}
+ .dh{flex-direction:column;gap:0;margin:0}.dh .num{font-size:34px}
+ .day.wkend{background:none}.day.wkend .ev{background:var(--soft)}
+ .board{grid-template-columns:minmax(0,1fr)}.filter{display:flex}
+ .board .col{display:none}.board .col.show{display:block}
+}
+@media(max-width:600px){
+ .cell{min-height:84px;padding:3px 2px;gap:2px}
+ .chip{font-size:11px;line-height:1.25;padding:1px 2px 1px 3px;border-left-width:2px;white-space:normal;word-break:break-all;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
+ .chip:nth-of-type(n+4){display:none}
+ .more{font-size:10.5px}.cell .num{font-size:15px}
+ .fields{grid-template-columns:minmax(0,1fr)}
+ .checks{grid-template-columns:repeat(3,minmax(0,1fr))}
+ .card-hd{padding:14px 16px}.card-bd{padding:14px 16px}
+}
+@media(prefers-reduced-motion:no-preference){.card{animation:up .18s ease-out}@keyframes up{from{transform:translateY(16px);opacity:0}}}
+</style>
+</head>
+<body>
+<header>
+ <div class="top">
+  <h1>6학년 업무 공유</h1>
+  <div class="who"><span id="whoText">미리보기 모드</span>
+   <label>내 반 <select id="myCls"></select></label>
+   <button class="btn fill" id="loginBtn" type="button">구글 계정으로 로그인</button></div>
+ </div>
+ <nav class="tabs" aria-label="페이지">
+  <a href="#week" id="tab-week">주간</a>
+  <a href="#month" id="tab-month">월간</a>
+  <a href="#tasks" id="tab-tasks">업무</a>
+  <a class="soon" aria-disabled="true">특이사항<small>3단계</small></a>
+  <a class="soon" aria-disabled="true">요청사항<small>3단계</small></a>
+ </nav>
+</header>
+<main>
+ <div id="calTop">
+  <div class="bar">
+   <h2 class="range" id="range">일정</h2>
+   <div class="step">
+    <button class="btn" id="prev" type="button">‹ 이전</button>
+    <button class="btn" id="today" type="button">오늘</button>
+    <button class="btn" id="next" type="button">다음 ›</button>
+   </div>
+  </div>
+  <div class="legend" id="legend"></div>
+ </div>
+ <p class="note" id="note">미리보기입니다. 일정은 샘플이고, 업무 체크와 메모는 이 기기에만 저장됩니다.</p>
+ <section id="view" aria-live="polite"></section>
+</main>
+<div class="ov" id="ov" role="dialog" aria-modal="true" aria-labelledby="evTitle"><div class="card" id="card"></div></div>
+<script>
+{
+/* ===== 설정값: 운영 시 이 부분만 바꾸면 됩니다 ===== */
+const CONFIG = {
+  allowedDomains: ['icedu.kr'],   // 로그인 허용 도메인 (내년 운영)
+  allowedEmails: [],              // 올해 시범 사용: 허용할 개인 구글 계정 주소들
+  calendarId: '',                 // 학년 공유 구글 캘린더 ID
+  firebase: null,                 // Firebase 웹앱 설정값 객체. 비어 있으면 미리보기(이 기기에만 저장)
+  classes: ['1반','2반','3반','4반','5반','6반'],
+  weekStartsMonday: true
+};
+/* ================================================ */
+const CATS = {grade:['학년 업무','--c-grade'],school:['학교 행사','--c-school'],meet:['회의','--c-meet'],due:['마감','--c-due'],off:['휴일','--c-off']};
+const ST = {ready:['준비','--s-ready'],doing:['진행','--s-doing'],done:['완료','--s-done']};
+const SAMPLE = [
+ {d:'2026-11-30',t:'15:00',title:'주간 업무 공유',cat:'meet',place:'6학년 연구실'},
+ {d:'2026-12-01',t:'15:00',title:'학년 협의회',cat:'meet',place:'6학년 연구실',memo:'학예회 순서 협의'},
+ {d:'2026-12-03',title:'독서의 날',cat:'school'},
+ {d:'2026-12-04',t:'14:40',title:'교육과정 평가회',cat:'meet',place:'시청각실'},
+ {d:'2026-12-08',t:'15:00',title:'학년 협의회',cat:'meet',place:'6학년 연구실'},
+ {d:'2026-12-10',t:'15:30',title:'교직원 회의',cat:'meet',place:'교무실'},
+ {d:'2026-12-11',t:'13:00',title:'학예회 리허설',cat:'grade',place:'강당'},
+ {d:'2026-12-15',t:'15:00',title:'학년 협의회',cat:'meet',place:'6학년 연구실'},
+ {d:'2026-12-16',t:'10:00',title:'학예회',cat:'school',place:'강당'},
+ {d:'2026-12-17',t:'09:00',title:'겨울철 안전교육',cat:'school'},
+ {d:'2026-12-21',e:'2026-12-23',title:'학년말 상담 주간',cat:'grade'},
+ {d:'2026-12-22',t:'15:00',title:'학년 협의회',cat:'meet',place:'6학년 연구실'},
+ {d:'2026-12-25',title:'성탄절',cat:'off'},
+ {d:'2026-12-29',t:'15:00',title:'학년 협의회',cat:'meet',place:'6학년 연구실'},
+ {d:'2027-01-01',title:'신정',cat:'off'},
+ {d:'2027-01-07',t:'10:00',title:'졸업식',cat:'school',place:'강당'},
+ {d:'2027-01-08',title:'겨울방학식',cat:'school'}
+];
+const SAMPLE_TASKS = [
+ {id:'t1',title:'졸업앨범 단체 촬영',status:'doing',due:'2026-12-07',owner:'3반',memo:'10시 운동장, 우천 시 강당.\n반별 촬영 순서는 1반부터.',checks:{'1반':{by:'1반 선생님',at:'2026-12-03T09:10'},'3반':{by:'3반 선생님',at:'2026-12-03T10:02'}},comments:[{by:'2반 선생님',text:'단체복 착용 여부 알려 주세요.',at:'2026-12-03T12:40'}]},
+ {id:'t2',title:'중학교 배정 원서 접수',status:'ready',due:'2026-12-11',owner:'1반',memo:'12/9~12/11 접수. 반별로 모아 교무실 제출.',checks:{},comments:[]},
+ {id:'t3',title:'학예회 반별 순서지 제출',status:'doing',due:'2026-12-09',owner:'5반',memo:'공연 제목과 시간만 적어 주세요.',checks:{'2반':{by:'2반 선생님',at:'2026-12-04T15:20'},'4반':{by:'4반 선생님',at:'2026-12-04T16:00'},'5반':{by:'5반 선생님',at:'2026-12-04T16:30'},'6반':{by:'6반 선생님',at:'2026-12-05T08:50'}},comments:[]},
+ {id:'t4',title:'생활기록부 1차 점검',status:'ready',due:'2026-12-14',owner:'2반',memo:'',checks:{},comments:[]},
+ {id:'t5',title:'학년말 상담 안내장 발송',status:'ready',due:'2026-12-18',owner:'4반',memo:'',checks:{},comments:[]},
+ {id:'t6',title:'2학기 성적 입력',status:'done',due:'2026-12-02',owner:'6반',memo:'전 반 입력 완료.',checks:Object.fromEntries(['1반','2반','3반','4반','5반','6반'].map(c=>[c,{by:c+' 선생님',at:'2026-12-02T16:00'}])),comments:[]}
+];
+const WD = ['일','월','화','수','목','금','토'];
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const pad = n => String(n).padStart(2,'0');
+const key = d => `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}`;
+const parse = s => { const [y,m,d] = s.split('-').map(Number); return new Date(y,m-1,d); };
+const add = (d,n) => new Date(d.getFullYear(), d.getMonth(), d.getDate()+n);
+const today = () => { const n = new Date(); return new Date(n.getFullYear(), n.getMonth(), n.getDate()); };
+const weekStart = d => add(d, -((d.getDay() + (CONFIG.weekStartsMonday ? 6 : 0)) % 7));
+const md = s => { const d = parse(s); return `${d.getMonth()+1}/${d.getDate()}`; };
+const stamp = () => { const n = new Date(); return `${key(n)}T${pad(n.getHours())}:${pad(n.getMinutes())}`; };
+const when = s => s ? `${Number(s.slice(5,7))}/${Number(s.slice(8,10))} ${s.slice(11,16)}` : '';
+const dday = s => { const n = Math.round((parse(s) - today())/864e5); return n===0 ? 'D-day' : n>0 ? `D-${n}` : `D+${-n}`; };
+const ls = { get(k,f){ try{ const v = localStorage.getItem(k); return v ? JSON.parse(v) : f; }catch{ return f; } }, set(k,v){ try{ localStorage.setItem(k, JSON.stringify(v)); }catch{} } };
+
+/* ===== 저장소: Firebase가 없으면 이 기기(localStorage)에 저장 ===== */
+let tasks = [], calEvents = SAMPLE.slice();
+const Local = {
+  start(cb){ tasks = ls.get('gs-tasks', null) || JSON.parse(JSON.stringify(SAMPLE_TASKS)); cb(); },
+  _save(){ ls.set('gs-tasks', tasks); },
+  async create(t){ tasks.push(t); this._save(); },
+  async patch(id, f){ const t = tasks.find(x=>x.id===id); if(!t) return; for(const [k,v] of Object.entries(f)){ const p = k.split('.'); if(p.length===2){ t[p[0]] = t[p[0]]||{}; if(v===null) delete t[p[0]][p[1]]; else t[p[0]][p[1]] = v; } else t[k] = v; } this._save(); },
+  async comment(id, c){ const t = tasks.find(x=>x.id===id); if(t){ (t.comments = t.comments||[]).push(c); this._save(); } },
+  async remove(id){ tasks = tasks.filter(x=>x.id!==id); this._save(); }
+};
+let Store = Local;
+const FB = 'https://www.gstatic.com/firebasejs/10.12.2/';
+async function firebaseStore(){
+  const [{initializeApp},A,F] = await Promise.all([import(FB+'firebase-app.js'),import(FB+'firebase-auth.js'),import(FB+'firebase-firestore.js')]);
+  const app = initializeApp(CONFIG.firebase), auth = A.getAuth(app), db = F.getFirestore(app);
+  const col = F.collection(db,'tasks');
+  return {
+    auth, A,
+    start(cb){ F.onSnapshot(col, s => { tasks = s.docs.map(d=>({id:d.id,...d.data()})); cb(); }, e => note('업무 목록을 불러오지 못했습니다. 허용된 계정인지 확인해 주세요.')); },
+    async create(t){ const {id,...rest} = t; await F.setDoc(F.doc(db,'tasks',id), rest); },
+    async patch(id,f){ const g = {}; for(const [k,v] of Object.entries(f)) g[k] = v===null ? F.deleteField() : v; await F.updateDoc(F.doc(db,'tasks',id), g); },
+    async comment(id,c){ await F.updateDoc(F.doc(db,'tasks',id), {comments:F.arrayUnion(c)}); },
+    async remove(id){ await F.deleteDoc(F.doc(db,'tasks',id)); }
+  };
+}
+
+/* ===== 사용자 ===== */
+let me = {name:'', cls: ls.get('gs-cls','3반'), email:''};
+const myName = () => me.name || `${me.cls} 선생님`;
+$('#myCls').innerHTML = CONFIG.classes.map(c=>`<option${c===me.cls?' selected':''}>${esc(c)}</option>`).join('');
+$('#myCls').onchange = e => { me.cls = e.target.value; ls.set('gs-cls', me.cls); };
+const note = s => $('#note').textContent = s;
+
+/* ===== 달력 ===== */
+let view = 'week', cursor = today(), selected = today(), shown = [], filter = 'doing';
+function allEvents(){
+  return calEvents.concat(tasks.filter(t=>t.due).map(t=>({d:t.due,title:t.title,cat:'due',taskId:t.id})));
+}
+function eventsOn(d){
+  const k = key(d);
+  return allEvents().filter(e => e.d <= k && (e.e || e.d) >= k)
+    .sort((a,b) => (a.t ? 1 : 0) - (b.t ? 1 : 0) || (a.t||'').localeCompare(b.t||''));
+}
+const isOff = d => eventsOn(d).some(e => e.cat === 'off');
+const cvar = e => `var(${(CATS[e.cat]||CATS.grade)[1]})`;
+const timeLabel = e => e.taskId ? '업무 마감' : e.t ? e.t : (e.e ? `${md(e.d)}–${md(e.e)}` : '종일');
+const reg = e => { shown.push(e); return shown.length-1; };
+const taskOf = e => e.taskId && tasks.find(t=>t.id===e.taskId);
+
+function evBtn(e){
+  const t = taskOf(e), s = t && ST[t.status];
+  return `<button type="button" class="ev" style="--c:${cvar(e)}" data-i="${reg(e)}"><span class="t">${esc(timeLabel(e))}${e.place?' · '+esc(e.place):''}</span><b>${esc(e.title)}</b>${s?`<span class="st" style="--sc:var(${s[1]})">${s[0]}</span>`:''}</button>`;
+}
+function renderWeek(){
+  const s = weekStart(cursor), t = key(today()), e6 = add(s,6);
+  $('#range').textContent = `${s.getMonth()+1}월 ${s.getDate()}일 – ${e6.getMonth()!==s.getMonth()?(e6.getMonth()+1)+'월 ':''}${e6.getDate()}일`;
+  let h = '<div class="week">';
+  for(let i=0;i<7;i++){
+    const d = add(s,i), list = eventsOn(d), w = d.getDay();
+    const cls = ['day', w===0||w===6?'wkend':'', w===0?'sun':'', key(d)===t?'today':'', isOff(d)?'off':''].join(' ');
+    h += `<div class="${cls}"><div class="dh"><span class="num">${d.getDate()}</span><span class="wd">${WD[w]}${key(d)===t?' · 오늘':''}</span></div><div>${list.length?list.map(evBtn).join(''):'<span class="empty">일정 없음</span>'}</div></div>`;
+  }
+  $('#view').innerHTML = h + '</div>';
+}
+function renderMonth(){
+  const y = cursor.getFullYear(), m = cursor.getMonth(), t = key(today());
+  $('#range').textContent = `${y}년 ${m+1}월`;
+  const first = new Date(y,m,1), start = add(first, -first.getDay()), lim = innerWidth < 600 ? 2 : 3;
+  let h = '<div class="mhead">' + WD.map(w=>`<div>${w}</div>`).join('') + '</div><div class="month">';
+  for(let i=0;i<42;i++){
+    const d = add(start,i);
+    if(i===35 && d.getMonth()!==m) break;
+    const list = eventsOn(d), w = d.getDay(), k = key(d);
+    const cls = ['cell', d.getMonth()!==m?'out':'', w===0?'sun':'', k===t?'today':'', k===key(selected)?'sel':'', isOff(d)?'off':''].join(' ');
+    h += `<div class="${cls}" data-k="${k}"><button type="button" class="num" data-k="${k}" aria-label="${d.getMonth()+1}월 ${d.getDate()}일, 일정 ${list.length}개">${d.getDate()}</button>` +
+      list.map(e=>`<button type="button" class="chip" style="--c:${cvar(e)}" data-i="${reg(e)}">${esc(e.title)}</button>`).join('') +
+      (list.length>lim ? `<span class="more">+${list.length-lim}</span>` : '') + '</div>';
+  }
+  h += '</div>';
+  const sl = eventsOn(selected);
+  h += `<div class="daylist"><h3>${selected.getMonth()+1}월 ${selected.getDate()}일 (${WD[selected.getDay()]})</h3>` +
+    (sl.length ? sl.map(e=>`<button type="button" class="row" data-i="${reg(e)}"><span class="t">${esc(timeLabel(e))}</span><span><b>${esc(e.title)}</b><small>${esc(e.taskId?'업무':CATS[e.cat]?.[0]||'')}${e.place?' · '+esc(e.place):''}</small></span></button>`).join('') : '<p class="empty">일정 없음</p>') + '</div>';
+  $('#view').innerHTML = h;
+}
+
+/* ===== 일정 상세 카드 ===== */
+function openEv(e){
+  const c = CATS[e.cat]||CATS.grade, card = $('#card'), t = taskOf(e);
+  card.style.setProperty('--c', `var(${c[1]})`);
+  const ds = parse(e.d), de = e.e ? parse(e.e) : null;
+  const period = `${ds.getMonth()+1}월 ${ds.getDate()}일 (${WD[ds.getDay()]})` + (de?` – ${de.getMonth()+1}월 ${de.getDate()}일 (${WD[de.getDay()]})`:'');
+  let rows = `<dt>날짜</dt><dd>${esc(period)}</dd><dt>시간</dt><dd>${esc(e.t || (t?'마감일':'종일'))}</dd>`;
+  if(e.place) rows += `<dt>장소</dt><dd>${esc(e.place)}</dd>`;
+  if(t){
+    const s = ST[t.status]||ST.ready, n = Object.keys(t.checks||{}).length;
+    rows += `<dt>상태</dt><dd><span class="pill" style="--sc:var(${s[1]})">${s[0]}</span></dd><dt>담당</dt><dd>${esc(t.owner||'-')}</dd><dt>반별 체크</dt><dd>${n} / ${CONFIG.classes.length}반</dd>`;
+    if(t.memo) rows += `<dt>메모</dt><dd>${esc(t.memo)}</dd>`;
+  } else if(e.memo) rows += `<dt>메모</dt><dd>${esc(e.memo)}</dd>`;
+  card.innerHTML = `<div class="card-hd"><div class="tile"><span class="num">${ds.getDate()}</span><small>${ds.getMonth()+1}월 · ${WD[ds.getDay()]}</small></div><div><span class="tag">${esc(t?'업무 마감':c[0])}</span><h2 id="evTitle">${esc(e.title)}</h2></div></div>` +
+    `<div class="card-bd"><dl>${rows}</dl></div><div class="card-ft">${t?`<a class="btn fill" href="#task-${esc(t.id)}" style="display:inline-flex;align-items:center;text-decoration:none">업무 페이지 열기</a>`:''}<button class="btn" id="closeEv" type="button">닫기</button></div>`;
+  $('#ov').classList.add('on'); $('#closeEv').focus();
+}
+const closeEv = () => $('#ov').classList.remove('on');
+
+/* ===== 업무 목록 ===== */
+function tcard(t){
+  const n = Object.keys(t.checks||{}).length, all = CONFIG.classes.length;
+  return `<a class="tcard" href="#task-${esc(t.id)}" style="text-decoration:none;color:inherit"><b>${esc(t.title)}</b><span class="meta">${t.due?`<span>${md(t.due)} 마감</span>${t.status!=='done'?`<span class="d">${dday(t.due)}</span>`:''}`:''}${t.owner?`<span>담당 ${esc(t.owner)}</span>`:''}<span>체크 ${n}/${all}</span>${t.comments?.length?`<span>의견 ${t.comments.length}</span>`:''}</span><span class="prog"><i style="width:${Math.round(n/all*100)}%"></i></span></a>`;
+}
+function renderTasks(){
+  const byDue = (a,b) => (a.due||'9999').localeCompare(b.due||'9999');
+  let h = `<div class="bar"><h2 class="range">업무</h2><button class="btn fill" id="newTask" type="button">+ 새 업무</button></div>`;
+  h += `<div class="filter">${Object.entries(ST).map(([k,[n]])=>`<button type="button" data-f="${k}" aria-pressed="${k===filter}">${n} ${tasks.filter(t=>t.status===k).length}</button>`).join('')}</div><div class="board">`;
+  for(const [k,[n,v]] of Object.entries(ST)){
+    const list = tasks.filter(t=>t.status===k).sort(byDue);
+    h += `<section class="col${k===filter?' show':''}" style="--sc:var(${v})"><h3>${n} <span>${list.length}</span></h3>${list.length?list.map(tcard).join(''):'<p class="empty">없음</p>'}</section>`;
+  }
+  $('#view').innerHTML = h + '</div>';
+  $('#newTask').onclick = async () => {
+    const id = 't' + Date.now().toString(36);
+    await Store.create({id,title:'새 업무',status:'ready',due:'',owner:me.cls,memo:'',checks:{},comments:[],createdBy:myName(),createdAt:stamp()});
+    location.hash = 'task-' + id; newId = id;
+  };
+}
+let newId = null;
+
+/* ===== 업무 페이지 ===== */
+function renderTask(id){
+  const t = tasks.find(x=>x.id===id);
+  if(!t){ $('#view').innerHTML = '<a class="back" href="#tasks">‹ 업무 목록</a><p class="empty">업무를 찾을 수 없습니다.</p>'; return; }
+  const act = document.activeElement?.id;
+  if(['tTitle','tMemo','tDue','tOwner','cText'].includes(act) && $('#view').dataset.task===id){ refreshTaskParts(t); return; }
+  $('#view').dataset.task = id;
+  $('#view').innerHTML = `<div class="tpage"><a class="back" href="#tasks">‹ 업무 목록</a>
+   <input class="ttitle" id="tTitle" value="${esc(t.title)}" aria-label="업무 제목">
+   <div class="seg" id="tSeg"></div>
+   <div class="fields"><label>마감일<input type="date" id="tDue" value="${esc(t.due||'')}"></label><label>담당<input id="tOwner" value="${esc(t.owner||'')}" placeholder="예: 3반"></label></div>
+   <div class="blk"><label for="tMemo" style="display:flex;justify-content:space-between"><span>메모</span><span class="saved" id="tSaved"></span></label><textarea id="tMemo" rows="5" placeholder="진행 내용, 준비물, 참고 사항을 적어 주세요.">${esc(t.memo||'')}</textarea></div>
+   <div class="blk"><h3>반별 체크 <small id="ckCount"></small></h3><div class="checks" id="tChecks"></div></div>
+   <div class="blk"><h3>의견 <small id="cCount"></small></h3><div id="tCmts"></div>
+    <div class="addc"><textarea id="cText" rows="2" placeholder="의견을 남겨 주세요."></textarea><button class="btn fill" id="cAdd" type="button">남기기</button></div></div>
+   <div class="danger" id="tDanger"><button class="btn warn" id="tDel" type="button">업무 삭제</button></div></div>`;
+  refreshTaskParts(t);
+  const save = f => { Store.patch(id, f); $('#tSaved').textContent = '저장됨 ' + stamp().slice(11); };
+  let tm; $('#tMemo').oninput = e => { clearTimeout(tm); $('#tSaved').textContent = '입력 중…'; tm = setTimeout(()=>save({memo:e.target.value}), 600); };
+  $('#tTitle').onchange = e => save({title:e.target.value.trim()||'제목 없음'});
+  $('#tDue').onchange = e => save({due:e.target.value});
+  $('#tOwner').onchange = e => save({owner:e.target.value.trim()});
+  $('#tSeg').onclick = e => { const b = e.target.closest('[data-s]'); if(b){ Store.patch(id,{status:b.dataset.s}).then(rerender); } };
+  $('#tChecks').onclick = e => { const b = e.target.closest('[data-c]'); if(!b) return; const on = b.getAttribute('aria-pressed')==='true'; Store.patch(id,{[`checks.${b.dataset.c}`]: on ? null : {by:myName(),at:stamp()}}).then(rerender); };
+  $('#cAdd').onclick = () => { const v = $('#cText').value.trim(); if(!v) return; $('#cText').value=''; Store.comment(id,{by:myName(),text:v,at:stamp()}).then(rerender); };
+  $('#tDel').onclick = () => { $('#tDanger').innerHTML = `<span>이 업무를 삭제할까요? 되돌릴 수 없습니다.</span><button class="btn warn" id="tDelY" type="button">삭제</button><button class="btn" id="tDelN" type="button">취소</button>`;
+    $('#tDelY').onclick = () => Store.remove(id).then(()=>{ location.hash='tasks'; });
+    $('#tDelN').onclick = () => renderTask(id); };
+  if(newId===id){ newId=null; $('#tTitle').select(); }
+}
+function refreshTaskParts(t){
+  $('#tSeg').innerHTML = Object.entries(ST).map(([k,[n,v]])=>`<button type="button" data-s="${k}" style="--sc:var(${v})" aria-pressed="${t.status===k}">${n}</button>`).join('');
+  const ck = t.checks||{};
+  $('#tChecks').innerHTML = CONFIG.classes.map(c=>{ const x = ck[c]; return `<button type="button" class="ck" data-c="${esc(c)}" aria-pressed="${!!x}"><b>${esc(c)}</b><small>${x?'완료 '+esc(when(x.at)):'미완료'}</small></button>`; }).join('');
+  $('#ckCount').textContent = `${Object.keys(ck).length} / ${CONFIG.classes.length}반 완료`;
+  const cs = (t.comments||[]).slice().sort((a,b)=>a.at.localeCompare(b.at));
+  $('#cCount').textContent = cs.length ? `${cs.length}개` : '';
+  $('#tCmts').innerHTML = cs.length ? cs.map(c=>`<div class="cmt"><div class="by"><b>${esc(c.by)}</b> · ${esc(when(c.at))}</div><p>${esc(c.text)}</p></div>`).join('') : '<p class="empty">아직 의견이 없습니다.</p>';
+}
+
+/* ===== 화면 전환 ===== */
+function render(){
+  const cal = view==='week' || view==='month';
+  $('#calTop').style.display = cal ? '' : 'none';
+  shown = [];
+  document.querySelectorAll('nav.tabs a[id]').forEach(a => a.setAttribute('aria-current', a.id==='tab-'+(view.startsWith('task-')?'tasks':view) ? 'page' : 'false'));
+  if(view==='week') renderWeek(); else if(view==='month') renderMonth(); else if(view==='tasks') renderTasks(); else renderTask(view.slice(5));
+}
+const rerender = () => render();
+function route(){ const h = location.hash.slice(1); view = /^(week|month|tasks|task-[\w-]+)$/.test(h) ? h : 'week'; closeEv(); if(!view.startsWith('task-')) delete $('#view').dataset.task; render(); scrollTo(0,0); }
+addEventListener('hashchange', route);
+let rz; addEventListener('resize', () => { clearTimeout(rz); rz = setTimeout(() => view==='month' && renderMonth(), 150); });
+
+$('#view').addEventListener('click', ev => {
+  const b = ev.target.closest('[data-i]'); if(b){ openEv(shown[+b.dataset.i]); return; }
+  const f = ev.target.closest('[data-f]'); if(f){ filter = f.dataset.f; renderTasks(); return; }
+  const c = ev.target.closest('[data-k]'); if(c && view==='month'){ selected = parse(c.dataset.k); if(selected.getMonth()!==cursor.getMonth()) cursor = new Date(selected.getFullYear(), selected.getMonth(), 1); render(); }
+});
+$('#ov').addEventListener('click', ev => { if(ev.target.id==='ov' || ev.target.id==='closeEv') closeEv(); });
+document.addEventListener('keydown', ev => {
+  if(ev.key==='Escape') return closeEv();
+  if($('#ov').classList.contains('on') || /INPUT|TEXTAREA|SELECT/.test(ev.target.tagName) || !['week','month'].includes(view)) return;
+  if(ev.key==='ArrowLeft') move(-1); if(ev.key==='ArrowRight') move(1);
+});
+function move(n){
+  if(view==='week') cursor = add(cursor, 7*n);
+  else { cursor = new Date(cursor.getFullYear(), cursor.getMonth()+n, 1); selected = cursor; }
+  render();
+}
+$('#prev').onclick = () => move(-1);
+$('#next').onclick = () => move(1);
+$('#today').onclick = () => { cursor = today(); selected = today(); render(); };
+$('#legend').innerHTML = Object.values(CATS).map(([n,v]) => `<span><i class="dot" style="--c:var(${v})"></i>${esc(n)}</span>`).join('');
+
+/* ===== 로그인 + 캘린더 (CONFIG.firebase를 넣으면 작동) ===== */
+let token = null, fb = null;
+const allowed = email => { const e = String(email||'').toLowerCase(); return CONFIG.allowedEmails.map(x=>x.toLowerCase()).includes(e) || CONFIG.allowedDomains.includes(e.split('@')[1]); };
+async function login(){
+  const {auth, A} = fb, p = new A.GoogleAuthProvider();
+  if(CONFIG.calendarId) p.addScope('https://www.googleapis.com/auth/calendar.readonly');
+  if(!CONFIG.allowedEmails.length && CONFIG.allowedDomains.length===1) p.setCustomParameters({hd: CONFIG.allowedDomains[0]});
+  const r = await A.signInWithPopup(auth, p);
+  token = A.GoogleAuthProvider.credentialFromResult(r)?.accessToken || null;
+  await loadCalendar();
+}
+async function loadCalendar(){
+  if(!token || !CONFIG.calendarId) return;
+  const q = new URLSearchParams({timeMin:add(today(),-120).toISOString(),timeMax:add(today(),240).toISOString(),singleEvents:'true',orderBy:'startTime',maxResults:'2500'});
+  const r = await fetch(`https://www.googleapis.com/calendar/v3/calendars/${encodeURIComponent(CONFIG.calendarId)}/events?${q}`,{headers:{Authorization:'Bearer '+token}});
+  if(!r.ok){ note('캘린더를 불러오지 못했습니다. 캘린더 공유 설정을 확인해 주세요.'); return; }
+  calEvents = ((await r.json()).items||[]).map(it => {
+    const m = /^\s*\[(학년|학교|회의|마감|휴일)\]\s*/.exec(it.summary||'');
+    const cat = m ? {학년:'grade',학교:'school',회의:'meet',마감:'due',휴일:'off'}[m[1]] : 'grade';
+    const all = !!it.start.date, sd = all ? it.start.date : key(new Date(it.start.dateTime));
+    const ed = all ? key(add(parse(it.end.date),-1)) : key(new Date(it.end.dateTime));
+    return {d:sd, e:ed!==sd?ed:'', t:all?'':new Date(it.start.dateTime).toTimeString().slice(0,5), title:(it.summary||'(제목 없음)').replace(m?m[0]:'',''), cat, place:it.location||'', memo:it.description||''};
+  });
+  note('학년 구글 캘린더 일정과 업무 마감일입니다.'); render();
+}
+async function boot(){
+  if(!CONFIG.firebase){
+    $('#loginBtn').disabled = true; $('#loginBtn').title = '미리보기에서는 로그인이 꺼져 있습니다';
+    Store = Local; Store.start(rerender); route(); return;
+  }
+  note('불러오는 중…'); route();
+  fb = await firebaseStore();
+  $('#loginBtn').onclick = () => fb.auth.currentUser ? (token ? loadCalendar() : login()) : login().catch(e=>note('로그인하지 못했습니다: '+e.code));
+  fb.A.onAuthStateChanged(fb.auth, async u => {
+    if(!u){ $('#whoText').textContent = '로그인해 주세요'; $('#loginBtn').textContent = '구글 계정으로 로그인'; tasks = []; render(); return; }
+    if(!allowed(u.email)){ await fb.A.signOut(fb.auth); note('허용된 계정이 아닙니다. 학교 계정으로 로그인해 주세요.'); return; }
+    me.name = u.displayName || ''; me.email = u.email;
+    $('#whoText').textContent = u.displayName || u.email;
+    $('#loginBtn').textContent = token ? '일정 새로고침' : '캘린더 불러오기';
+    Store = fb; Store.start(rerender); note(CONFIG.calendarId ? '캘린더 일정을 보시려면 「캘린더 불러오기」를 눌러 주세요.' : '업무와 체크는 모든 선생님께 실시간으로 공유됩니다.');
+  });
+}
+boot();
+}
+</script>
+</body>
+</html>
