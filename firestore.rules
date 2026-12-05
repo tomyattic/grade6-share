@@ -1,15 +1,13 @@
 rules_version = '2';
-// 6학년 업무 공유: 허용된 계정만 업무를 읽고 쓸 수 있습니다.
-// - 내년: icedu.kr 계정은 모두 허용됩니다.
-// - 올해 시범: Firestore의 'members' 모음에 선생님 이메일 주소를 문서 ID로 추가하면 허용됩니다.
-//   (members 문서는 Firebase 콘솔에서만 추가·삭제할 수 있습니다.)
+// 6학년 업무 공유: 등록된 선생님만 들어올 수 있습니다.
+// Firestore의 'members' 모음에 선생님 구글 주소(소문자, gmail 또는 icedu.kr)를 문서 ID로,
+// name 필드에 반(예: 3반)을 넣으면 허용됩니다. members는 Firebase 콘솔에서만 추가·삭제할 수 있습니다.
 service cloud.firestore {
   match /databases/{database}/documents {
     function allowed() {
       return request.auth != null
         && request.auth.token.email_verified == true
-        && (request.auth.token.email.matches('.*@icedu[.]kr$')
-            || exists(/databases/$(database)/documents/members/$(request.auth.token.email.lower())));
+        && exists(/databases/$(database)/documents/members/$(request.auth.token.email.lower()));
     }
     match /members/{email} {
       allow read: if request.auth != null && request.auth.token.email.lower() == email;
