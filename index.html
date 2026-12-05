@@ -56,6 +56,14 @@ main{max-width:1240px;margin:0 auto;padding:20px max(4vw,16px) 48px}
 .day{border-right:1px solid var(--line);padding:10px 10px 16px;min-height:300px}
 .day:last-child{border-right:0}
 .formbtns{display:flex;gap:8px;justify-content:flex-end;margin-top:20px}
+.day,.cell{cursor:pointer}
+.addhint{display:block;font-size:13px;color:var(--mute);opacity:.55;padding:4px 2px}
+.day:hover .addhint{opacity:1}
+.cell:hover{background:var(--soft)}.cell.out:hover{background:var(--line)}
+.pick{display:grid;gap:4px;text-align:left;padding:14px 16px;border:2px solid var(--line);border-radius:4px;min-height:64px}
+.pick:hover,.pick:focus-visible{border-color:var(--ink)}
+.pick b{font-size:18px}.pick small{color:var(--mute);font-size:14px;line-height:1.45}
+.card select,.card input,.card textarea{width:100%}
 .day.wkend{background:var(--soft)}
 .dh{display:flex;flex-wrap:wrap;align-items:baseline;gap:0 8px;margin-bottom:10px}
 .dh .num{font-size:40px;line-height:1}
@@ -256,10 +264,13 @@ const dday = s => { const n = Math.round((parse(s) - today())/864e5); return n==
 const ls = { get(k,f){ try{ const v = localStorage.getItem(k); return v ? JSON.parse(v) : f; }catch{ return f; } }, set(k,v){ try{ localStorage.setItem(k, JSON.stringify(v)); }catch{} } };
 
 /* ===== 저장소: Firebase가 없으면 이 기기(localStorage)에 저장 ===== */
-let tasks = [], calEvents = SAMPLE.slice();
+let tasks = [], calEvents = SAMPLE.slice(), myEvents = [];
 const Local = {
-  start(cb){ tasks = ls.get('gs-tasks', null) || JSON.parse(JSON.stringify(SAMPLE_TASKS)); cb(); },
-  _save(){ ls.set('gs-tasks', tasks); },
+  start(cb){ tasks = ls.get('gs-tasks', null) || JSON.parse(JSON.stringify(SAMPLE_TASKS)); myEvents = ls.get('gs-events', []); cb(); },
+  _save(){ ls.set('gs-tasks', tasks); ls.set('gs-events', myEvents); },
+  async evCreate(e){ myEvents.push(e); this._save(); },
+  async evPatch(id, f){ const e = myEvents.find(x=>x.id===id); if(e){ Object.assign(e, f); this._save(); } },
+  async evRemove(id){ myEvents = myEvents.filter(x=>x.id!==id); this._save(); },
   async create(t){ tasks.push(t); this._save(); },
   async patch(id, f){ const t = tasks.find(x=>x.id===id); if(!t) return; for(const [k,v] of Object.entries(f)){ const p = k.split('.'); if(p.length===2){ t[p[0]] = t[p[0]]||{}; if(v===null) delete t[p[0]][p[1]]; else t[p[0]][p[1]] = v; } else t[k] = v; } this._save(); },
   async comment(id, c){ const t = tasks.find(x=>x.id===id); if(t){ (t.comments = t.comments||[]).push(c); this._save(); } },
@@ -274,7 +285,13 @@ async function firebaseStore(){
   return {
     auth, A,
     async isMember(email){ try{ return (await F.getDoc(F.doc(db,'members',email))).exists(); }catch{ return false; } },
-    start(cb){ F.onSnapshot(col, s => { tasks = s.docs.map(d=>({id:d.id,...d.data()})); cb(); }, e => note('업무 목록을 불러오지 못했습니다. 허용된 계정인지 확인해 주세요.')); },
+    start(cb){
+      F.onSnapshot(col, s => { tasks = s.docs.map(d=>({id:d.id,...d.data()})); cb(); }, e => note('업무 목록을 불러오지 못했습니다. 허용된 계정인지 확인해 주세요.'));
+      F.onSnapshot(F.collection(db,'events'), s => { myEvents = s.docs.map(d=>({id:d.id,...d.data()})); cb(); }, e => note('일정을 불러오지 못했습니다. Firestore 규칙을 다시 게시해 주세요.'));
+    },
+    async evCreate(e){ const {id,...rest} = e; await F.setDoc(F.doc(db,'events',id), rest); },
+    async evPatch(id,f){ await F.updateDoc(F.doc(db,'events',id), f); },
+    async evRemove(id){ await F.deleteDoc(F.doc(db,'events',id)); },
     async create(t){ const {id,...rest} = t; await F.setDoc(F.doc(db,'tasks',id), rest); },
     async patch(id,f){ const g = {}; for(const [k,v] of Object.entries(f)) g[k] = v===null ? F.deleteField() : v; await F.updateDoc(F.doc(db,'tasks',id), g); },
     async comment(id,c){ await F.updateDoc(F.doc(db,'tasks',id), {comments:F.arrayUnion(c)}); },
@@ -292,7 +309,7 @@ const note = s => $('#note').textContent = s;
 /* ===== 달력 ===== */
 let view = 'week', cursor = today(), selected = today(), shown = [], filter = 'doing';
 function allEvents(){
-  return calEvents.concat(tasks.filter(t=>t.due).map(t=>({d:t.due,title:t.title,cat:'due',taskId:t.id})));
+  return calEvents.concat(myEvents.map(e=>({...e, own:true})), tasks.filter(t=>t.due).map(t=>({d:t.due,title:t.title,cat:'due',taskId:t.id})));
 }
 function eventsOn(d){
   const k = key(d);
@@ -316,7 +333,7 @@ function renderWeek(){
   for(let i=0;i<7;i++){
     const d = add(s,i), list = eventsOn(d), w = d.getDay();
     const cls = ['day', w===0||w===6?'wkend':'', w===0?'sun':'', key(d)===t?'today':'', isOff(d)?'off':''].join(' ');
-    h += `<div class="${cls}"><div class="dh"><span class="num">${d.getDate()}</span><span class="wd">${WD[w]}${key(d)===t?' · 오늘':''}</span></div><div>${list.length?list.map(evBtn).join(''):'<span class="empty">일정 없음</span>'}</div></div>`;
+    h += `<div class="${cls}" data-add="${key(d)}" title="빈 곳을 눌러 일정·업무 추가"><div class="dh"><span class="num">${d.getDate()}</span><span class="wd">${WD[w]}${key(d)===t?' · 오늘':''}</span></div><div>${list.map(evBtn).join('')}<span class="addhint">+ 추가</span></div></div>`;
   }
   $('#view').innerHTML = h + '</div>';
 }
@@ -330,14 +347,15 @@ function renderMonth(){
     if(i===35 && d.getMonth()!==m) break;
     const list = eventsOn(d), w = d.getDay(), k = key(d);
     const cls = ['cell', d.getMonth()!==m?'out':'', w===0?'sun':'', k===t?'today':'', k===key(selected)?'sel':'', isOff(d)?'off':''].join(' ');
-    h += `<div class="${cls}" data-k="${k}"><button type="button" class="num" data-k="${k}" aria-label="${d.getMonth()+1}월 ${d.getDate()}일, 일정 ${list.length}개">${d.getDate()}</button>` +
+    h += `<div class="${cls}" data-k="${k}" data-add="${k}"><button type="button" class="num" data-k="${k}" aria-label="${d.getMonth()+1}월 ${d.getDate()}일, 일정 ${list.length}개">${d.getDate()}</button>` +
       list.map(e=>`<button type="button" class="chip" style="--c:${cvar(e)}" data-i="${reg(e)}">${esc(e.title)}</button>`).join('') +
       (list.length>lim ? `<span class="more">+${list.length-lim}</span>` : '') + '</div>';
   }
   h += '</div>';
   const sl = eventsOn(selected);
   h += `<div class="daylist"><h3>${selected.getMonth()+1}월 ${selected.getDate()}일 (${WD[selected.getDay()]})</h3>` +
-    (sl.length ? sl.map(e=>`<button type="button" class="row" data-i="${reg(e)}"><span class="t">${esc(timeLabel(e))}</span><span><b>${esc(e.title)}</b><small>${esc(e.taskId?'업무':CATS[e.cat]?.[0]||'')}${e.place?' · '+esc(e.place):''}</small></span></button>`).join('') : '<p class="empty">일정 없음</p>') + '</div>';
+    (sl.length ? sl.map(e=>`<button type="button" class="row" data-i="${reg(e)}"><span class="t">${esc(timeLabel(e))}</span><span><b>${esc(e.title)}</b><small>${esc(e.taskId?'업무':CATS[e.cat]?.[0]||'')}${e.place?' · '+esc(e.place):''}</small></span></button>`).join('') : '<p class="empty">일정 없음</p>') +
+    `<button type="button" class="btn" data-add="${key(selected)}" style="margin-top:12px">+ 이 날에 일정·업무 추가</button></div>`;
   $('#view').innerHTML = h;
 }
 
@@ -355,8 +373,58 @@ function openEv(e){
     if(t.memo) rows += `<dt>메모</dt><dd>${esc(t.memo)}</dd>`;
   } else if(e.memo) rows += `<dt>메모</dt><dd>${esc(e.memo)}</dd>`;
   card.innerHTML = `<div class="card-hd"><div class="tile"><span class="num">${ds.getDate()}</span><small>${ds.getMonth()+1}월 · ${WD[ds.getDay()]}</small></div><div><span class="tag">${esc(t?'업무 마감':c[0])}</span><h2 id="evTitle">${esc(e.title)}</h2></div></div>` +
-    `<div class="card-bd"><dl>${rows}</dl></div><div class="card-ft">${t?`<a class="btn fill" href="#task-${esc(t.id)}" style="display:inline-flex;align-items:center;text-decoration:none">업무 페이지 열기</a>`:''}<button class="btn" id="closeEv" type="button">닫기</button></div>`;
-  $('#ov').classList.add('on'); $('#closeEv').focus();
+    `<div class="card-bd"><dl>${rows}${e.own&&e.createdBy?`<dt>입력</dt><dd class="empty">${esc(e.createdBy)}</dd>`:''}</dl></div><div class="card-ft" id="evFt">${t?`<a class="btn fill" href="#task-${esc(t.id)}" style="display:inline-flex;align-items:center;text-decoration:none">업무 페이지 열기</a>`:''}${e.own?`<button class="btn warn" id="evDel" type="button" style="margin-right:auto">삭제</button><button class="btn" id="evEdit" type="button">수정</button>`:''}<button class="btn" id="closeEv" type="button">닫기</button></div>`;
+  $('#ov').classList.add('on'); $('#ov').dataset.form = ''; $('#closeEv').focus();
+  if(e.own){
+    $('#evEdit').onclick = () => openEvForm(myEvents.find(x=>x.id===e.id), e.d);
+    $('#evDel').onclick = () => { $('#evFt').innerHTML = `<span style="margin-right:auto">이 일정을 삭제할까요?</span><button class="btn warn" id="evDelY" type="button">삭제</button><button class="btn" id="closeEv" type="button">취소</button>`;
+      $('#evDelY').onclick = () => Store.evRemove(e.id).then(()=>{ closeEv(); render(); }); };
+  }
+}
+
+/* ===== 날짜 빈 곳 → 일정·업무 추가 ===== */
+let newDue = '';
+function openAdd(k){
+  const d = parse(k), card = $('#card');
+  card.style.setProperty('--c','var(--ink)');
+  card.innerHTML = `<div class="card-hd"><div class="tile"><span class="num">${d.getDate()}</span><small>${d.getMonth()+1}월 · ${WD[d.getDay()]}</small></div><div><span class="tag">새로 추가</span><h2 id="evTitle">무엇을 추가할까요?</h2></div></div>
+   <div class="card-bd" style="display:grid;gap:10px">
+    <button class="pick" type="button" id="addEv"><b>일정</b><small>주간·월간 달력에만 표시됩니다. 회의, 행사, 안내처럼 날짜만 알리면 되는 것.</small></button>
+    <button class="pick" type="button" id="addTask"><b>업무</b><small>업무 보드와 달력에 함께 표시되고, 상태·반별 체크·의견을 달 수 있습니다.</small></button>
+   </div><div class="card-ft"><button class="btn" id="closeEv" type="button">취소</button></div>`;
+  $('#ov').classList.add('on'); $('#ov').dataset.form = '';
+  $('#addEv').onclick = () => openEvForm(null, k);
+  $('#addTask').onclick = () => { newDue = k; closeEv(); location.hash = 'task-new'; };
+  $('#addEv').focus();
+}
+function openEvForm(e, k){
+  const card = $('#card'), x = e || {d:k, cat:'grade'};
+  card.style.setProperty('--c', `var(${(CATS[x.cat]||CATS.grade)[1]})`);
+  card.innerHTML = `<form id="evForm" style="display:contents"><div class="card-hd" style="grid-template-columns:minmax(0,1fr)"><div><span class="tag">${e?'일정 수정':'새 일정'} · 달력에만 표시</span><h2 id="evTitle" style="margin-top:6px"><input id="fTitle" class="ttitle" style="font-size:20px" placeholder="일정 제목" value="${esc(x.title||'')}"></h2></div></div>
+   <div class="card-bd"><div class="fields" style="margin:0">
+    <label>분류<select id="fCat">${Object.entries(CATS).filter(([c])=>c!=='due').map(([c,[n]])=>`<option value="${c}"${x.cat===c?' selected':''}>${n}</option>`).join('')}</select></label>
+    <label>시간 (비우면 종일)<input type="time" id="fT" value="${esc(x.t||'')}"></label>
+    <label>날짜<input type="date" id="fD" value="${esc(x.d)}" required></label>
+    <label>끝나는 날 (여러 날일 때)<input type="date" id="fE" value="${esc(x.e||'')}"></label>
+    <label style="grid-column:1/-1">장소<input id="fPlace" value="${esc(x.place||'')}" placeholder="예: 6학년 연구실"></label>
+    <label style="grid-column:1/-1">메모<textarea id="fMemo" rows="3">${esc(x.memo||'')}</textarea></label>
+   </div><p class="saved" id="fMsg"></p></div>
+   <div class="card-ft"><button class="btn" id="closeEv" type="button">취소</button><button class="btn fill" type="submit" id="fSave">저장</button></div></form>`;
+  $('#ov').classList.add('on'); $('#ov').dataset.form = '1'; $('#fTitle').focus();
+  $('#fCat').onchange = ev => card.style.setProperty('--c', `var(${CATS[ev.target.value][1]})`);
+  $('#evForm').onsubmit = async ev => {
+    ev.preventDefault();
+    const title = $('#fTitle').value.trim(), d = $('#fD').value, en = $('#fE').value;
+    if(!title){ $('#fMsg').textContent = '일정 제목을 적어 주세요.'; return; }
+    if(!d){ $('#fMsg').textContent = '날짜를 골라 주세요.'; return; }
+    const f = {title, cat:$('#fCat').value, d, e: en && en > d ? en : '', t:$('#fT').value, place:$('#fPlace').value.trim(), memo:$('#fMemo').value};
+    $('#fSave').disabled = true; $('#fMsg').textContent = '저장 중…';
+    try{
+      if(e) await Store.evPatch(e.id, {...f, updatedBy:myName(), updatedAt:stamp()});
+      else await Store.evCreate({id:'e'+Date.now().toString(36), ...f, createdBy:myName(), createdAt:stamp()});
+      closeEv(); render();
+    }catch(err){ $('#fSave').disabled = false; $('#fMsg').textContent = '저장하지 못했습니다. 다시 눌러 주세요.'; }
+  };
 }
 const closeEv = () => $('#ov').classList.remove('on');
 
@@ -387,13 +455,13 @@ function renderForm(id){
    <p class="saved" style="margin:0 0 4px">${t?'업무 수정':'새 업무'}</p>
    <input class="ttitle" id="nTitle" placeholder="업무 제목" aria-label="업무 제목" value="${esc(t?.title||'')}">
    <div class="seg" id="nSeg"></div>
-   <div class="fields"><label>마감일<input type="date" id="nDue" value="${esc(t?.due||'')}"></label><label>담당<input id="nOwner" value="${esc(t ? t.owner||'' : me.cls)}" placeholder="예: 3반"></label></div>
+   <div class="fields"><label>마감일<input type="date" id="nDue" value="${esc(t?.due||newDue||'')}"></label><label>담당<input id="nOwner" value="${esc(t ? t.owner||'' : me.cls)}" placeholder="예: 3반"></label></div>
    <div class="blk"><label for="nMemo">메모</label><textarea id="nMemo" rows="6" placeholder="진행 내용, 준비물, 참고 사항을 적어 주세요.">${esc(t?.memo||'')}</textarea></div>
    <p class="saved" id="nMsg"></p>
    <div class="formbtns"><a class="btn" href="${back}" style="display:inline-flex;align-items:center;text-decoration:none;color:inherit">취소</a><button class="btn fill" type="submit" id="nSave">저장</button></div></form>`;
   const seg = () => $('#nSeg').innerHTML = Object.entries(ST).map(([k,[n,v]])=>`<button type="button" data-s="${k}" style="--sc:var(${v})" aria-pressed="${st===k}">${n}</button>`).join('');
   seg(); $('#nSeg').onclick = e => { const b = e.target.closest('[data-s]'); if(b){ st = b.dataset.s; seg(); } };
-  $('#nTitle').focus();
+  newDue = ''; $('#nTitle').focus();
   $('#nForm').onsubmit = async e => {
     e.preventDefault();
     const title = $('#nTitle').value.trim();
@@ -458,11 +526,14 @@ let rz; addEventListener('resize', () => { clearTimeout(rz); rz = setTimeout(() 
 $('#view').addEventListener('click', ev => {
   const b = ev.target.closest('[data-i]'); if(b){ openEv(shown[+b.dataset.i]); return; }
   const f = ev.target.closest('[data-f]'); if(f){ filter = f.dataset.f; renderTasks(); return; }
-  const c = ev.target.closest('[data-k]'); if(c && view==='month'){ selected = parse(c.dataset.k); if(selected.getMonth()!==cursor.getMonth()) cursor = new Date(selected.getFullYear(), selected.getMonth(), 1); render(); }
+  const n = ev.target.closest('button.num[data-k]'); 
+  const a = ev.target.closest('[data-add]');
+  if(view==='month' && (n || a)){ const k = (n||a).dataset.k || a.dataset.add; selected = parse(k); if(selected.getMonth()!==cursor.getMonth()) cursor = new Date(selected.getFullYear(), selected.getMonth(), 1); render(); if(n) return; }
+  if(a) openAdd(a.dataset.add);
 });
-$('#ov').addEventListener('click', ev => { if(ev.target.id==='ov' || ev.target.id==='closeEv') closeEv(); });
+$('#ov').addEventListener('click', ev => { if(ev.target.id==='closeEv' || (ev.target.id==='ov' && !$('#ov').dataset.form)) closeEv(); });
 document.addEventListener('keydown', ev => {
-  if(ev.key==='Escape') return closeEv();
+  if(ev.key==='Escape' && !$('#ov').dataset.form) return closeEv();
   if($('#ov').classList.contains('on') || /INPUT|TEXTAREA|SELECT/.test(ev.target.tagName) || !['week','month'].includes(view)) return;
   if(ev.key==='ArrowLeft') move(-1); if(ev.key==='ArrowRight') move(1);
 });

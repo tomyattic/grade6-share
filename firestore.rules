@@ -15,8 +15,9 @@ service cloud.firestore {
       allow read: if request.auth != null && request.auth.token.email.lower() == email;
       allow write: if false;
     }
-    match /tasks/{taskId} {
-      allow read, write: if allowed();
+    // 업무(tasks), 직접 입력한 일정(events), 3단계 게시판(notes, requests)
+    match /{col}/{docId} {
+      allow read, write: if allowed() && col in ['tasks', 'events', 'notes', 'requests'];
     }
   }
 }
