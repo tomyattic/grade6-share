@@ -621,7 +621,7 @@ async function boot(){
     if(!u){ $('#myCls').closest('label').hidden = false; $('#loginBtn').hidden = false; $('#whoText').textContent = '로그인해 주세요'; $('#loginBtn').textContent = '구글 계정으로 로그인'; tasks = []; calEvents = []; render(); return; }
     if(!(await allowed(u.email))){ await fb.A.signOut(fb.auth); note('등록되지 않은 계정입니다. 6학년 업무 공유 관리자에게 등록을 요청해 주세요.'); return; }
     me.name = u.displayName || ''; me.email = u.email;
-    const mc = memberInfo && CONFIG.classes.includes(memberInfo.name) ? memberInfo.name : '';
+    const mc = memberInfo && typeof memberInfo.name==='string' ? memberInfo.name.trim() : '';
     if(mc){ me.cls = mc; $('#myCls').closest('label').hidden = true; }
     $('#whoText').textContent = (mc ? mc + ' · ' : '') + (u.displayName || u.email);
     $('#loginBtn').textContent = token ? '일정 새로고침' : '캘린더 불러오기';
