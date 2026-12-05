@@ -1,17 +1,19 @@
 rules_version = '2';
 // 6학년 업무 공유: 허용된 계정만 업무를 읽고 쓸 수 있습니다.
-// 올해 시범 사용 기간에는 아래 목록에 선생님들의 개인 구글 계정 주소를 넣습니다.
-// 내년 icedu.kr 계정이 나오면 목록을 비워도 icedu.kr 계정은 모두 들어올 수 있습니다.
+// - 내년: icedu.kr 계정은 모두 허용됩니다.
+// - 올해 시범: Firestore의 'members' 모음에 선생님 이메일 주소를 문서 ID로 추가하면 허용됩니다.
+//   (members 문서는 Firebase 콘솔에서만 추가·삭제할 수 있습니다.)
 service cloud.firestore {
   match /databases/{database}/documents {
     function allowed() {
       return request.auth != null
         && request.auth.token.email_verified == true
         && (request.auth.token.email.matches('.*@icedu[.]kr$')
-            || request.auth.token.email in [
-              // 'teacher1@gmail.com',
-              // 'teacher2@gmail.com',
-            ]);
+            || exists(/databases/$(database)/documents/members/$(request.auth.token.email.lower())));
+    }
+    match /members/{email} {
+      allow read: if request.auth != null && request.auth.token.email.lower() == email;
+      allow write: if false;
     }
     match /tasks/{taskId} {
       allow read, write: if allowed();

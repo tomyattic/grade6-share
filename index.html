@@ -195,9 +195,16 @@ main{max-width:1240px;margin:0 auto;padding:20px max(4vw,16px) 48px}
 /* ===== 설정값: 운영 시 이 부분만 바꾸면 됩니다 ===== */
 const CONFIG = {
   allowedDomains: ['icedu.kr'],   // 로그인 허용 도메인 (내년 운영)
-  allowedEmails: [],              // 올해 시범 사용: 허용할 개인 구글 계정 주소들
   calendarId: '',                 // 학년 공유 구글 캘린더 ID
-  firebase: null,                 // Firebase 웹앱 설정값 객체. 비어 있으면 미리보기(이 기기에만 저장)
+  // 올해 시범 사용 계정은 Firebase 콘솔의 Firestore 'members' 모음에 이메일 주소를 문서 ID로 추가합니다.
+  firebase: {                     // Firebase 웹앱 설정값. null이면 미리보기(이 기기에만 저장)
+    apiKey: "AIzaSyDR4P3iOMCzPo-1q6tVZFbSB54iu4ge8Vs",
+    authDomain: "grade6-share.firebaseapp.com",
+    projectId: "grade6-share",
+    storageBucket: "grade6-share.firebasestorage.app",
+    messagingSenderId: "201824766317",
+    appId: "1:201824766317:web:5a89b7b21ad1f243aef264"
+  },
   classes: ['1반','2반','3반','4반','5반','6반'],
   weekStartsMonday: true
 };
@@ -264,6 +271,7 @@ async function firebaseStore(){
   const col = F.collection(db,'tasks');
   return {
     auth, A,
+    async isMember(email){ try{ return (await F.getDoc(F.doc(db,'members',email))).exists(); }catch{ return false; } },
     start(cb){ F.onSnapshot(col, s => { tasks = s.docs.map(d=>({id:d.id,...d.data()})); cb(); }, e => note('업무 목록을 불러오지 못했습니다. 허용된 계정인지 확인해 주세요.')); },
     async create(t){ const {id,...rest} = t; await F.setDoc(F.doc(db,'tasks',id), rest); },
     async patch(id,f){ const g = {}; for(const [k,v] of Object.entries(f)) g[k] = v===null ? F.deleteField() : v; await F.updateDoc(F.doc(db,'tasks',id), g); },
@@ -448,11 +456,11 @@ $('#legend').innerHTML = Object.values(CATS).map(([n,v]) => `<span><i class="dot
 
 /* ===== 로그인 + 캘린더 (CONFIG.firebase를 넣으면 작동) ===== */
 let token = null, fb = null;
-const allowed = email => { const e = String(email||'').toLowerCase(); return CONFIG.allowedEmails.map(x=>x.toLowerCase()).includes(e) || CONFIG.allowedDomains.includes(e.split('@')[1]); };
+const allowed = async email => { const e = String(email||'').toLowerCase(); return CONFIG.allowedDomains.includes(e.split('@')[1]) || fb.isMember(e); };
 async function login(){
   const {auth, A} = fb, p = new A.GoogleAuthProvider();
   if(CONFIG.calendarId) p.addScope('https://www.googleapis.com/auth/calendar.readonly');
-  if(!CONFIG.allowedEmails.length && CONFIG.allowedDomains.length===1) p.setCustomParameters({hd: CONFIG.allowedDomains[0]});
+  p.setCustomParameters({prompt:'select_account'});
   const r = await A.signInWithPopup(auth, p);
   token = A.GoogleAuthProvider.credentialFromResult(r)?.accessToken || null;
   await loadCalendar();
@@ -481,7 +489,7 @@ async function boot(){
   $('#loginBtn').onclick = () => fb.auth.currentUser ? (token ? loadCalendar() : login()) : login().catch(e=>note('로그인하지 못했습니다: '+e.code));
   fb.A.onAuthStateChanged(fb.auth, async u => {
     if(!u){ $('#whoText').textContent = '로그인해 주세요'; $('#loginBtn').textContent = '구글 계정으로 로그인'; tasks = []; render(); return; }
-    if(!allowed(u.email)){ await fb.A.signOut(fb.auth); note('허용된 계정이 아닙니다. 학교 계정으로 로그인해 주세요.'); return; }
+    if(!(await allowed(u.email))){ await fb.A.signOut(fb.auth); note('허용된 계정이 아닙니다. 학교 계정으로 로그인해 주세요.'); return; }
     me.name = u.displayName || ''; me.email = u.email;
     $('#whoText').textContent = u.displayName || u.email;
     $('#loginBtn').textContent = token ? '일정 새로고침' : '캘린더 불러오기';
