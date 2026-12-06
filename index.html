@@ -389,12 +389,16 @@ function openEv(e){
     if(t.memo) rows += `<dt>메모</dt><dd>${esc(t.memo)}</dd>`;
   } else if(e.memo) rows += `<dt>메모</dt><dd>${esc(e.memo)}</dd>`;
   card.innerHTML = `<div class="card-hd"><div class="tile"><span class="num">${ds.getDate()}</span><small>${ds.getMonth()+1}월 · ${WD[ds.getDay()]}</small></div><div><span class="tag">${esc(t?'업무 마감':c[0])}</span><h2 id="evTitle">${esc(e.title)}</h2></div></div>` +
-    `<div class="card-bd"><dl>${rows}${e.own&&e.createdBy?`<dt>입력</dt><dd class="empty">${esc(e.createdBy)}</dd>`:''}</dl></div><div class="card-ft" id="evFt">${t?`<a class="btn fill" href="#task-${esc(t.id)}" style="display:inline-flex;align-items:center;text-decoration:none">업무 페이지 열기</a>`:''}${e.own?`<button class="btn warn" id="evDel" type="button" style="margin-right:auto">삭제</button><button class="btn" id="evEdit" type="button">수정</button>`:''}<button class="btn" id="closeEv" type="button">닫기</button></div>`;
+    `<div class="card-bd"><dl>${rows}${e.own&&e.createdBy?`<dt>입력</dt><dd class="empty">${esc(e.createdBy)}</dd>`:''}</dl></div><div class="card-ft" id="evFt">${t?`<a class="btn fill" href="#task-${esc(t.id)}" style="display:inline-flex;align-items:center;text-decoration:none">업무 페이지 열기</a>`:''}${e.own||(e.gid&&!e.rec)?`<button class="btn warn" id="evDel" type="button" style="margin-right:auto">삭제</button><button class="btn" id="evEdit" type="button">수정</button>`:''}${e.gid&&e.rec?`<span class="empty" style="margin-right:auto">반복 일정은 구글 캘린더에서 고쳐 주세요.</span>`:''}<button class="btn" id="closeEv" type="button">닫기</button></div>`;
   $('#ov').classList.add('on'); $('#ov').dataset.form = ''; $('#closeEv').focus();
   if(e.own){
     $('#evEdit').onclick = () => openEvForm(myEvents.find(x=>x.id===e.id), e.d);
     $('#evDel').onclick = () => { $('#evFt').innerHTML = `<span style="margin-right:auto">이 일정을 삭제할까요?</span><button class="btn warn" id="evDelY" type="button">삭제</button><button class="btn" id="closeEv" type="button">취소</button>`;
       $('#evDelY').onclick = () => Store.evRemove(e.id).then(()=>{ closeEv(); render(); }); };
+  } else if(e.gid && !e.rec){
+    $('#evEdit').onclick = () => openEvForm(e, e.d);
+    $('#evDel').onclick = () => { $('#evFt').innerHTML = `<span style="margin-right:auto">구글 캘린더 「${esc(e.cal)}」에서도 지워집니다. 삭제할까요?</span><button class="btn warn" id="evDelY" type="button">삭제</button><button class="btn" id="closeEv" type="button">취소</button>`;
+      $('#evDelY').onclick = async () => { $('#evDelY').disabled = true; try{ await gcalAction('delete', e, {}); closeEv(); await loadCalendar(true); }catch(err){ $('#evFt').innerHTML = `<span class="empty" style="margin-right:auto">${esc(err.message)}</span><button class="btn" id="closeEv" type="button">닫기</button>`; } }; };
   }
 }
 
@@ -413,13 +417,21 @@ function openAdd(k){
   $('#addTask').onclick = () => { newDue = k; closeEv(); location.hash = 'task-new'; };
   $('#addEv').focus();
 }
+async function gcalAction(action, e, f){
+  if(!feed?.calendarUrl || !fb?.auth.currentUser) throw new Error('로그인 후 다시 시도해 주세요.');
+  const tok = await fb.auth.currentUser.getIdToken();
+  const q = new URLSearchParams({k:feed.calendarKey||'', action, cal:e.cal, id:e.gid, tok, ...f});
+  const r = await jsonp(`${feed.calendarUrl}?${q}`);
+  if(!r || r.error) throw new Error(r?.error || '구글 캘린더에 반영하지 못했습니다.');
+}
 function openEvForm(e, k){
-  const card = $('#card'), x = e || {d:k, cat:'grade'};
+  const card = $('#card'), x = e || {d:k, cat:'grade'}, g = !!x.gid;
   card.style.setProperty('--c', `var(${(CATS[x.cat]||CATS.grade)[1]})`);
-  card.innerHTML = `<form id="evForm" style="display:contents"><div class="card-hd" style="grid-template-columns:minmax(0,1fr)"><div><span class="tag">${e?'일정 수정':'새 일정'} · 달력에만 표시</span><h2 id="evTitle" style="margin-top:6px"><input id="fTitle" class="ttitle" style="font-size:20px" placeholder="일정 제목" value="${esc(x.title||'')}"></h2></div></div>
+  card.innerHTML = `<form id="evForm" style="display:contents"><div class="card-hd" style="grid-template-columns:minmax(0,1fr)"><div><span class="tag">${g?`구글 캘린더 「${esc(x.cal)}」 일정 수정 · 저장하면 구글 캘린더에도 바로 반영`:(e?'일정 수정':'새 일정')+' · 달력에만 표시'}</span><h2 id="evTitle" style="margin-top:6px"><input id="fTitle" class="ttitle" style="font-size:20px" placeholder="일정 제목" value="${esc(g?x.raw:(x.title||''))}"></h2></div></div>
    <div class="card-bd"><div class="fields" style="margin:0">
-    <label>분류<select id="fCat">${Object.entries(CATS).filter(([c])=>c!=='due').map(([c,[n]])=>`<option value="${c}"${x.cat===c?' selected':''}>${n}</option>`).join('')}</select></label>
-    <label>시간 (비우면 종일)<input type="time" id="fT" value="${esc(x.t||'')}"></label>
+    ${g?`<p class="empty" style="grid-column:1/-1;margin:0">분류(색)는 제목 앞 [회의] [행사] [제출] 같은 말머리로 정해집니다.</p>`:`<label>분류<select id="fCat">${Object.entries(CATS).filter(([c])=>c!=='due').map(([c,[n]])=>`<option value="${c}"${x.cat===c?' selected':''}>${n}</option>`).join('')}</select></label>`}
+    <label>시작 시간 (비우면 종일)<input type="time" id="fT" value="${esc(x.t||'')}"></label>
+    ${g?`<label>끝나는 시간<input type="time" id="fT2" value="${esc(x.t2||'')}"></label>`:''}
     <label>날짜<input type="date" id="fD" value="${esc(x.d)}" required></label>
     <label>끝나는 날 (여러 날일 때)<input type="date" id="fE" value="${esc(x.e||'')}"></label>
     <label style="grid-column:1/-1">장소<input id="fPlace" value="${esc(x.place||'')}" placeholder="예: 6학년 연구실"></label>
@@ -427,14 +439,21 @@ function openEvForm(e, k){
    </div><p class="saved" id="fMsg"></p></div>
    <div class="card-ft"><button class="btn" id="closeEv" type="button">취소</button><button class="btn fill" type="submit" id="fSave">저장</button></div></form>`;
   $('#ov').classList.add('on'); $('#ov').dataset.form = '1'; $('#fTitle').focus();
-  $('#fCat').onchange = ev => card.style.setProperty('--c', `var(${CATS[ev.target.value][1]})`);
+  if($('#fCat')) $('#fCat').onchange = ev => card.style.setProperty('--c', `var(${CATS[ev.target.value][1]})`);
   $('#evForm').onsubmit = async ev => {
     ev.preventDefault();
     const title = $('#fTitle').value.trim(), d = $('#fD').value, en = $('#fE').value;
     if(!title){ $('#fMsg').textContent = '일정 제목을 적어 주세요.'; return; }
     if(!d){ $('#fMsg').textContent = '날짜를 골라 주세요.'; return; }
-    const f = {title, cat:$('#fCat').value, d, e: en && en > d ? en : '', t:$('#fT').value, place:$('#fPlace').value.trim(), memo:$('#fMemo').value};
     $('#fSave').disabled = true; $('#fMsg').textContent = '저장 중…';
+    if(g){
+      try{
+        await gcalAction('update', x, {title, d, e: en && en > d ? en : '', t:$('#fT').value, t2:$('#fT2').value, place:$('#fPlace').value.trim(), memo:$('#fMemo').value});
+        closeEv(); await loadCalendar(true);
+      }catch(err){ $('#fSave').disabled = false; $('#fMsg').textContent = err.message; }
+      return;
+    }
+    const f = {title, cat:$('#fCat').value, d, e: en && en > d ? en : '', t:$('#fT').value, place:$('#fPlace').value.trim(), memo:$('#fMemo').value};
     try{
       if(e) await Store.evPatch(e.id, {...f, updatedBy:myName(), updatedAt:stamp()});
       else await Store.evCreate({id:'e'+Date.now().toString(36), ...f, createdBy:myName(), createdAt:stamp()});
@@ -581,7 +600,7 @@ function mapFeed(list){
   return (list||[]).map(it => {
     const m = /^\s*\[([^\]]+)\]\s*/.exec(it.title||'');
     const sd = String(it.start).slice(0,10), ed = String(it.end||it.start).slice(0,10);
-    return {cal:it.cal, d:sd, e:ed>sd?ed:'', t:it.allDay?'':String(it.start).slice(11,16), cat:(m && PFX[m[1]]) || dcat[it.cal] || 'grade',
+    return {gid:it.id, rec:!!it.rec, raw:it.title||'', t2:it.allDay?'':String(it.end||'').slice(11,16), cal:it.cal, d:sd, e:ed>sd?ed:'', t:it.allDay?'':String(it.start).slice(11,16), cat:(m && PFX[m[1]]) || dcat[it.cal] || 'grade',
       title:(it.title||'(제목 없음)').replace(m && STRIP.includes(m[1]) ? m[0] : '', ''), place:it.place||'', memo:it.memo||''};
   });
 }
@@ -601,11 +620,11 @@ function jsonp(url){
     el.src = url + '&callback=' + cb; document.head.appendChild(el);
   });
 }
-async function loadCalendar(){
+async function loadCalendar(fresh){
   if(!feed?.calendarUrl) { note('캘린더 연결 주소가 아직 등록되지 않았습니다. 관리자 설정이 필요합니다.'); return; }
   $('#loginBtn').disabled = true;
   try{
-    const data = await jsonp(`${feed.calendarUrl}?k=${encodeURIComponent(feed.calendarKey||'')}`);
+    const data = await jsonp(`${feed.calendarUrl}?k=${encodeURIComponent(feed.calendarKey||'')}${fresh?'&fresh=1':''}`);
     if(data.error) throw new Error(data.error);
     ls.set('gs-calcache', data); showCal(data, false);
   }catch(e){ note('캘린더를 불러오지 못했습니다. 잠시 후 「일정 새로고침」을 눌러 주세요. (' + String(e.message||e).slice(0,80) + ')'); }
@@ -618,7 +637,7 @@ async function boot(){
   }
   calEvents = []; note('불러오는 중…'); route();
   fb = await firebaseStore();
-  $('#loginBtn').onclick = () => (fb.auth.currentUser ? loadCalendar() : login()).catch(e=>note('로그인하지 못했습니다: '+(e.code||e.message)));
+  $('#loginBtn').onclick = () => (fb.auth.currentUser ? loadCalendar(true) : login()).catch(e=>note('로그인하지 못했습니다: '+(e.code||e.message)));
   fb.A.onAuthStateChanged(fb.auth, async u => {
     if(!u){ $('#myCls').closest('label').hidden = false; $('#whoText').textContent = '로그인해 주세요'; $('#loginBtn').textContent = '구글 계정으로 로그인'; tasks = []; calEvents = []; renderCalToggles(); note('구글 계정으로 로그인해 주세요.'); render(); return; }
     if(!(await allowed(u.email))){ await fb.A.signOut(fb.auth); note('등록되지 않은 계정입니다. 6학년 업무 공유 관리자에게 등록을 요청해 주세요.'); return; }
