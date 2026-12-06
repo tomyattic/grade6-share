@@ -12,13 +12,19 @@ const CALS = [
 const TZ = 'Asia/Seoul';
 
 function doGet(e) {
-  if (!e || !e.parameter || e.parameter.k !== KEY) return json_({error: 'forbidden'});
+  const p = (e && e.parameter) || {};
+  const cb = /^[A-Za-z_$][\w$]{0,40}$/.test(p.callback || '') ? p.callback : '';
+  const out = body => cb
+    ? ContentService.createTextOutput(cb + '(' + body + ');').setMimeType(ContentService.MimeType.JAVASCRIPT)
+    : ContentService.createTextOutput(body).setMimeType(ContentService.MimeType.JSON);
+  if (p.k !== KEY) return out(JSON.stringify({error: 'forbidden'}));
   const cache = CacheService.getScriptCache();
-  const hit = cache.get('feed');
-  if (hit) return ContentService.createTextOutput(hit).setMimeType(ContentService.MimeType.JSON);
-  const body = JSON.stringify(build_());
-  if (body.length < 90000) cache.put('feed', body, 300);   // 5분 동안 재사용
-  return ContentService.createTextOutput(body).setMimeType(ContentService.MimeType.JSON);
+  let body = cache.get('feed');
+  if (!body) {
+    body = JSON.stringify(build_());
+    if (body.length < 90000) cache.put('feed', body, 300);   // 5분 동안 재사용
+  }
+  return out(body);
 }
 
 function build_() {
@@ -38,8 +44,6 @@ function build_() {
   });
   return {updated: new Date().toISOString(), events: events};
 }
-
-function json_(o) { return ContentService.createTextOutput(JSON.stringify(o)).setMimeType(ContentService.MimeType.JSON); }
 
 /** 설치 확인용: 편집기에서 이 함수를 한 번 실행하면 권한 허용 창이 뜨고, 일정 개수가 로그에 나옵니다. */
 function test() { Logger.log(build_().events.length + '개 일정'); }

@@ -590,12 +590,22 @@ function showCal(data, fromCache){
   const at = data.updated ? new Date(data.updated) : null;
   note(`구글 캘린더 일정과 업무 마감일입니다.${at?` (캘린더 ${at.getMonth()+1}/${at.getDate()} ${pad(at.getHours())}:${pad(at.getMinutes())} 기준${fromCache?', 새로 불러오는 중…':''})`:''}`);
 }
+let jn = 0;
+function jsonp(url){
+  return new Promise((ok, no) => {
+    const cb = '__gsCal' + (++jn), el = document.createElement('script');
+    const done = () => { delete window[cb]; el.remove(); clearTimeout(t); };
+    const t = setTimeout(() => { done(); no(new Error('응답 시간 초과')); }, 25000);
+    window[cb] = d => { done(); ok(d); };
+    el.onerror = () => { done(); no(new Error('주소에 연결하지 못했습니다')); };
+    el.src = url + '&callback=' + cb; document.head.appendChild(el);
+  });
+}
 async function loadCalendar(){
   if(!feed?.calendarUrl) { note('캘린더 연결 주소가 아직 등록되지 않았습니다. 관리자 설정이 필요합니다.'); return; }
   $('#loginBtn').disabled = true;
   try{
-    const r = await fetch(`${feed.calendarUrl}?k=${encodeURIComponent(feed.calendarKey||'')}`);
-    const data = await r.json();
+    const data = await jsonp(`${feed.calendarUrl}?k=${encodeURIComponent(feed.calendarKey||'')}`);
     if(data.error) throw new Error(data.error);
     ls.set('gs-calcache', data); showCal(data, false);
   }catch(e){ note('캘린더를 불러오지 못했습니다. 잠시 후 「일정 새로고침」을 눌러 주세요. (' + String(e.message||e).slice(0,80) + ')'); }
