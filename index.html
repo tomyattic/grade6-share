@@ -223,6 +223,7 @@ main{max-width:1240px;margin:0 auto;padding:20px max(4vw,16px) 48px}
   <a href="#tasks" id="tab-tasks">업무</a>
   <a href="#board" id="tab-board">소통</a>
   <a href="#links" id="tab-links">자료</a>
+  <span id="extTabs" style="display:contents"></span>
  </nav>
 </header>
 <main>
@@ -265,7 +266,7 @@ const CONFIG = {
   classes: ['1반','2반','3반','4반','5반','6반'],
   specials: ['영어','과학'],
   postKinds: {'공지':'--red', '요청':'--c-school', '협의':'--c-meet'},   // 소통 게시판 말머리와 색
-  linkCats: ['학년 협의','공문·서식','수업 자료','학교 사이트','기타'],   // 자료 모음 분류               // 전담 선생님: members 문서의 name을 이 이름과 똑같이 적으면 연결됩니다
+  linkCats: ['메뉴 바로가기','학년 협의','공문·서식','수업 자료','학교 사이트','기타'],   // 자료 모음 분류               // 전담 선생님: members 문서의 name을 이 이름과 똑같이 적으면 연결됩니다
   weekStartsMonday: false         // false면 일요일부터 시작
 };
 /* ================================================ */
@@ -331,6 +332,10 @@ const Local = {
   async add(col, o){ this._list(col).push(o); this._save(); },
   async upd(col, id, f){ const t = this._list(col).find(x=>x.id===id); if(!t) return; for(const [k,v] of Object.entries(f)){ const p = k.split('.'); if(p.length===2){ t[p[0]] = t[p[0]]||{}; if(v===null) delete t[p[0]][p[1]]; else t[p[0]][p[1]] = v; } else t[k] = v; } this._save(); },
   async push(col, id, field, v){ const t = this._list(col).find(x=>x.id===id); if(t){ (t[field] = t[field]||[]).push(v); this._save(); } },
+  async uncomment(col, id, c){ const same = x => !(x.at===c.at && x.by===c.by && x.text===c.text);
+    if(col==='notes'){ const n = notesMap[id]; if(n) n.comments = (n.comments||[]).filter(same); }
+    else { const L = col==='tasks' ? tasks : posts, t = L.find(x=>x.id===id); if(t) t.comments = (t.comments||[]).filter(same); }
+    this._save(); },
   async del(col, id){ if(col !== 'links') posts = posts.filter(x=>x.id!==id); else links = links.filter(x=>x.id!==id); this._save(); },
   async noteCheck(k, meta, cls, v){ const n = notesMap[k] = {...(notesMap[k]||{}), ...meta}; n.checks = n.checks||{}; if(v===null) delete n.checks[cls]; else n.checks[cls] = v; this._save(); },
   async noteComment(k, meta, c){ const n = notesMap[k] = {...(notesMap[k]||{}), ...meta}; (n.comments = n.comments||[]).push(c); this._save(); },
@@ -372,6 +377,7 @@ async function firebaseStore(){
     async upd(col, id, f){ const g = {}; for(const [k,v] of Object.entries(f)) g[k] = v===null ? F.deleteField() : v; await F.updateDoc(F.doc(db,col,id), g); },
     async push(col, id, field, v){ await F.updateDoc(F.doc(db,col,id), {[field]:F.arrayUnion(v)}); },
     async del(col, id){ await F.deleteDoc(F.doc(db,col,id)); },
+    async uncomment(col, id, c){ await F.updateDoc(F.doc(db,col,id), {comments:F.arrayRemove(c)}); },
     async calreq(req){ const ref = F.doc(F.collection(db,'calreq')); await F.setDoc(ref, req); return ref; },
     watchReq(ref, done){ let t; const stop = F.onSnapshot(ref, d => { if(!d.exists()){ stop(); clearTimeout(t); done(null); } else if(d.data().error){ stop(); clearTimeout(t); done(d.data().error); } }, () => {}); t = setTimeout(() => { stop(); done('timeout'); }, 180000); },
     seenSave(id, v){ F.setDoc(F.doc(db,'notes',id), {all:v.all||'', each:v.each||{}}).catch(()=>{}); },
@@ -483,7 +489,7 @@ function refreshEvParts(){
   if(scope) $('#evCkCount').textContent = `${done} / ${list.length} 확인`;
   const cs = (n.comments||[]).slice().sort((a,b)=>a.at.localeCompare(b.at));
   $('#evCCount').textContent = cs.length ? `${cs.length}개` : '';
-  $('#evCmts').innerHTML = cs.length ? cs.map(c=>`<div class="cmt"><div class="by"><b>${esc(c.by)}</b> · ${esc(when(c.at))}</div><p>${esc(c.text)}</p></div>`).join('') : '<p class="empty">아직 의견이 없습니다.</p>';
+  cmtList('evCmts', 'notes', evKey(curEv), cs);
 }
 /* 새 의견 알림: 페이지의 「새 의견」 버튼 (휴대폰 알림은 앱 단계에서) */
 const fromOther = c => c.email ? c.email.toLowerCase() !== String(me.email||'').toLowerCase() : c.by !== myName();
@@ -724,8 +730,24 @@ function refreshTaskParts(t){
   $('#ckCount').textContent = `${Object.keys(ck).length} / ${CONFIG.classes.length}반 완료`;
   const cs = (t.comments||[]).slice().sort((a,b)=>a.at.localeCompare(b.at));
   $('#cCount').textContent = cs.length ? `${cs.length}개` : '';
-  $('#tCmts').innerHTML = cs.length ? cs.map(c=>`<div class="cmt"><div class="by"><b>${esc(c.by)}</b> · ${esc(when(c.at))}</div><p>${esc(c.text)}</p></div>`).join('') : '<p class="empty">아직 의견이 없습니다.</p>';
+  cmtList('tCmts', 'tasks', t.id, cs);
 }
+
+/* ===== 공통: 의견 목록 (내가 쓴 의견은 삭제 가능) ===== */
+const cmtCtx = {};
+const myCmt = c => c.email ? c.email.toLowerCase() === String(me.email||'').toLowerCase() : c.by === myName();
+function cmtList(boxId, col, docId, cs){
+  const box = $('#'+boxId); if(!box) return;
+  cmtCtx[boxId] = {col, docId, cs};
+  box.innerHTML = cs.length ? cs.map((c,i)=>`<div class="cmt"><div class="by"><b>${esc(c.by)}</b> · ${esc(when(c.at))}${myCmt(c)?` <button type="button" class="linkb" data-rmc="${i}" style="margin-left:6px">삭제</button>`:''}</div><p>${esc(c.text)}</p></div>`).join('') : '<p class="empty">아직 의견이 없습니다.</p>';
+}
+document.addEventListener('click', ev => {
+  const b = ev.target.closest('[data-rmc]'); if(!b) return;
+  const box = b.closest('[id]'), ctx = cmtCtx[box?.id]; if(!ctx) return;
+  if(!b.dataset.sure){ b.dataset.sure = '1'; b.textContent = '정말 삭제할까요?'; b.style.color = 'var(--red)'; return; }
+  const c = ctx.cs[+b.dataset.rmc]; b.disabled = true;
+  Store.uncomment(ctx.col, ctx.docId, c).then(() => { if(ctx.col==='notes') refreshEvParts(); rerender(); }).catch(e => note('삭제하지 못했습니다: ' + (e.message||e)));
+});
 
 /* ===== 공통: 반별 확인 칸 ===== */
 const scopeOf = p => p.ask ? (p.to?.length ? p.to.slice() : scopeList(p.ask)) : [];
@@ -829,7 +851,7 @@ function refreshPostParts(p){
   }
   const cs = (p.comments||[]).slice().sort((a,b)=>a.at.localeCompare(b.at));
   $('#cCount').textContent = cs.length ? `${cs.length}개` : '';
-  $('#tCmts').innerHTML = cs.length ? cs.map(c=>`<div class="cmt"><div class="by"><b>${esc(c.by)}</b> · ${esc(when(c.at))}</div><p>${esc(c.text)}</p></div>`).join('') : '<p class="empty">아직 의견이 없습니다.</p>';
+  cmtList('tCmts', postCol(p), p.id, cs);
 }
 function renderPForm(id){
   const p = id ? posts.find(x=>x.id===id) : null;
@@ -901,6 +923,8 @@ function render(){
   $('#calTop').style.display = cal ? '' : 'none';
   if(cal){ calMode = view; ls.set('gs-calmode', view); }
   $('#tab-cal').href = '#' + calMode;
+  const ext = links.filter(l => l.cat === '메뉴 바로가기').sort((a,b)=>a.title.localeCompare(b.title,'ko')).map(l => `<a href="${esc(l.url)}" target="_blank" rel="noopener" title="새 탭에서 열기">${esc(l.title)} ↗</a>`).join('');
+  if($('#extTabs').innerHTML !== ext) $('#extTabs').innerHTML = ext;
   document.querySelectorAll('#vsw a').forEach(a => a.setAttribute('aria-current', a.dataset.v===view ? 'page' : 'false'));
   shown = [];
   const tab = cal ? 'cal' : /^(task|edit)-/.test(view) ? 'tasks' : /^(post|pedit)-/.test(view) ? 'board' : view;
