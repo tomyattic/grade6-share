@@ -150,6 +150,10 @@ main{max-width:1240px;margin:0 auto;padding:20px max(4vw,16px) 48px}
 .cmt .by{font-size:13px;color:var(--mute)}.cmt .by b{color:var(--ink)}
 .cmt p{margin:2px 0 0;white-space:pre-wrap}
 .addc{display:grid;gap:8px;margin-top:12px}.addc .btn{justify-self:end}
+.card .blk{margin:18px 0 4px}.card .blk h3{font-size:16px}.card .ck{min-height:58px}
+.ck:disabled{cursor:default;opacity:.55}.linkb{all:unset;cursor:pointer;text-decoration:underline;color:var(--mute)}.ck[aria-pressed=true]:disabled{opacity:1}
+#bellBtn.hot{border-color:var(--red);color:var(--red)}
+.nlist{display:grid;gap:0}.nlist button{all:unset;cursor:pointer;display:block;border-bottom:1px solid var(--line);padding:10px 2px}.nlist button:hover b{text-decoration:underline}.nlist .by{font-size:13px;color:var(--mute)}.nlist p{margin:2px 0 0;white-space:pre-wrap}
 .saved{font-size:13px;color:var(--mute);min-height:1.5em}
 .danger{margin-top:36px;padding-top:16px;border-top:1px solid var(--line);display:flex;flex-wrap:wrap;gap:8px;align-items:center}
 @media(max-width:900px){
@@ -178,6 +182,7 @@ main{max-width:1240px;margin:0 auto;padding:20px max(4vw,16px) 48px}
   <h1>6학년 업무 공유</h1>
   <div class="who"><span id="whoText">미리보기 모드</span>
    <label>내 반 <select id="myCls"></select></label>
+   <button class="btn" id="bellBtn" type="button" hidden>새 의견</button>
    <button class="btn fill" id="loginBtn" type="button">구글 계정으로 로그인</button></div>
  </div>
  <nav class="tabs" aria-label="페이지">
@@ -273,10 +278,13 @@ const dday = s => { const n = Math.round((parse(s) - today())/864e5); return n==
 const ls = { get(k,f){ try{ const v = localStorage.getItem(k); return v ? JSON.parse(v) : f; }catch{ return f; } }, set(k,v){ try{ localStorage.setItem(k, JSON.stringify(v)); }catch{} } };
 
 /* ===== 저장소: Firebase가 없으면 이 기기(localStorage)에 저장 ===== */
-let tasks = [], calEvents = SAMPLE.slice(), myEvents = [];
+let tasks = [], calEvents = SAMPLE.slice(), myEvents = [], notesMap = {};
 const Local = {
-  start(cb){ tasks = ls.get('gs-tasks', null) || JSON.parse(JSON.stringify(SAMPLE_TASKS)); myEvents = ls.get('gs-events', []); cb(); },
-  _save(){ ls.set('gs-tasks', tasks); ls.set('gs-events', myEvents); },
+  start(cb){ tasks = ls.get('gs-tasks', null) || JSON.parse(JSON.stringify(SAMPLE_TASKS)); myEvents = ls.get('gs-events', []); notesMap = ls.get('gs-notes', {}); cb(); },
+  _save(){ ls.set('gs-tasks', tasks); ls.set('gs-events', myEvents); ls.set('gs-notes', notesMap); },
+  async noteCheck(k, meta, cls, v){ const n = notesMap[k] = {...(notesMap[k]||{}), ...meta}; n.checks = n.checks||{}; if(v===null) delete n.checks[cls]; else n.checks[cls] = v; this._save(); },
+  async noteComment(k, meta, c){ const n = notesMap[k] = {...(notesMap[k]||{}), ...meta}; (n.comments = n.comments||[]).push(c); this._save(); },
+  async noteSet(k, meta, f){ notesMap[k] = {...(notesMap[k]||{}), ...meta, ...f}; this._save(); },
   async evCreate(e){ myEvents.push(e); this._save(); },
   async evPatch(id, f){ const e = myEvents.find(x=>x.id===id); if(e){ Object.assign(e, f); this._save(); } },
   async evRemove(id){ myEvents = myEvents.filter(x=>x.id!==id); this._save(); },
@@ -298,7 +306,11 @@ async function firebaseStore(){
     start(cb){
       F.onSnapshot(col, s => { tasks = s.docs.map(d=>({id:d.id,...d.data()})); cb(); }, e => note('업무 목록을 불러오지 못했습니다. 허용된 계정인지 확인해 주세요.'));
       F.onSnapshot(F.collection(db,'events'), s => { myEvents = s.docs.map(d=>({id:d.id,...d.data()})); cb(); }, e => note('일정을 불러오지 못했습니다. Firestore 규칙을 다시 게시해 주세요.'));
+      F.onSnapshot(F.collection(db,'notes'), s => { notesMap = Object.fromEntries(s.docs.map(d=>[d.id, d.data()])); refreshEvParts(); updateBell(); }, e => {});
     },
+    async noteCheck(k, meta, cls, v){ await F.setDoc(F.doc(db,'notes',k), {...meta, checks:{[cls]: v===null ? F.deleteField() : v}}, {merge:true}); },
+    async noteComment(k, meta, c){ await F.setDoc(F.doc(db,'notes',k), {...meta, comments:F.arrayUnion(c)}, {merge:true}); },
+    async noteSet(k, meta, f){ await F.setDoc(F.doc(db,'notes',k), {...meta, ...f}, {merge:true}); },
     async evCreate(e){ const {id,...rest} = e; await F.setDoc(F.doc(db,'events',id), rest); },
     async evPatch(id,f){ await F.updateDoc(F.doc(db,'events',id), f); },
     async evRemove(id){ await F.deleteDoc(F.doc(db,'events',id)); },
@@ -375,6 +387,48 @@ function renderMonth(){
 }
 
 /* ===== 일정 상세 카드 ===== */
+let curEv = null;
+const evKey = e => (e.gid ? 'g_' + e.gid : e.own ? 'e_' + e.id : 's_' + e.d + '_' + e.title).replace(/[^\w@.-]/g,'_').slice(0,300);
+function refreshEvParts(){
+  if(!curEv || !$('#evChecks') || !$('#ov').classList.contains('on')) return;
+  const n = notesMap[evKey(curEv)] || {}, ck = n.checks || {}, mine = CONFIG.classes.includes(me.cls) ? me.cls : '';
+  const on = !!n.ask;
+  $('#evCkBlk').querySelector('h3').innerHTML = on ? `반별 확인 <small><span id="evCkCount"></span> · <button type="button" class="linkb" id="evAskOff">확인 칸 끄기</button></small>` : `<small style="margin-left:auto"><button type="button" class="btn" id="evAskOn">반별 확인 칸 만들기</button></small>`;
+  $('#evChecks').hidden = !on;
+  if(!on){ $('#evChecks').innerHTML = ''; }
+  else $('#evChecks').innerHTML = CONFIG.classes.map(c=>{ const x = ck[c]; return `<button type="button" class="ck" data-c="${esc(c)}" aria-pressed="${!!x}"${x?` title="${esc(x.by)} · ${esc(when(x.at))}"`:''}${c===mine?'':' disabled'}><b>${esc(c)}</b><small>${x?'확인함':c===mine?'눌러서 확인':'미확인'}</small></button>`; }).join('');
+  if(on) $('#evCkCount').textContent = `${Object.keys(ck).length} / ${CONFIG.classes.length}반 확인`;
+  const cs = (n.comments||[]).slice().sort((a,b)=>a.at.localeCompare(b.at));
+  $('#evCCount').textContent = cs.length ? `${cs.length}개` : '';
+  $('#evCmts').innerHTML = cs.length ? cs.map(c=>`<div class="cmt"><div class="by"><b>${esc(c.by)}</b> · ${esc(when(c.at))}</div><p>${esc(c.text)}</p></div>`).join('') : '<p class="empty">아직 의견이 없습니다.</p>';
+}
+/* 새 의견 알림: 페이지의 「새 의견」 버튼 (휴대폰 알림은 앱 단계에서) */
+const fromOther = c => c.email ? c.email.toLowerCase() !== String(me.email||'').toLowerCase() : c.by !== myName();
+const seenKey = () => 'gs-seen-' + (me.email || 'local');
+function unread(){
+  const seen = ls.get(seenKey(), ''), out = [];
+  tasks.forEach(t => (t.comments||[]).forEach(c => { if(c.at > seen && fromOther(c)) out.push({...c, title:t.title, task:t.id}); }));
+  Object.entries(notesMap).forEach(([k,n]) => (n.comments||[]).forEach(c => { if(c.at > seen && fromOther(c)) out.push({...c, title:n.title, d:n.d, key:k}); }));
+  return out.sort((a,b)=>b.at.localeCompare(a.at));
+}
+function updateBell(){
+  const b = $('#bellBtn'); if(!me.email && Store !== Local){ b.hidden = true; return; }
+  if(!ls.get(seenKey(), '')) ls.set(seenKey(), stamp());
+  const n = unread().length; b.hidden = false; b.textContent = n ? `새 의견 ${n}` : '새 의견'; b.classList.toggle('hot', n>0);
+}
+function openBell(){
+  const list = unread(), card = $('#card'); curEv = null;
+  card.style.setProperty('--c', 'var(--ink)');
+  card.innerHTML = `<div class="card-hd"><div><span class="tag">알림</span><h2 id="evTitle">새 의견 ${list.length}개</h2></div></div><div class="card-bd">${list.length ? `<div class="nlist">${list.map((c,i)=>`<button type="button" data-n="${i}"><div class="by"><b>${esc(c.by)}</b> · ${esc(when(c.at))} · ${esc(c.task?'업무':'일정')}</div><b>${esc(c.title||'')}</b><p>${esc(c.text)}</p></button>`).join('')}</div>` : '<p class="empty">새로 올라온 의견이 없습니다.</p>'}</div><div class="card-ft"><button class="btn" id="bellRead" type="button" style="margin-right:auto">모두 읽음</button><button class="btn" id="closeEv" type="button">닫기</button></div>`;
+  $('#ov').classList.add('on'); $('#ov').dataset.form = ''; $('#closeEv').focus();
+  $('#bellRead').onclick = () => { ls.set(seenKey(), stamp()); updateBell(); closeEv(); };
+  card.querySelector('.nlist')?.addEventListener('click', ev => { const b = ev.target.closest('[data-n]'); if(!b) return; const c = list[+b.dataset.n];
+    if(c.task){ closeEv(); location.hash = 'task-' + c.task; return; }
+    const e = allEvents().find(x => evKey(x) === c.key);
+    if(c.d){ cursor = parse(c.d); selected = parse(c.d); if(view!=='week' && view!=='month') location.hash = 'week'; else render(); }
+    if(e) openEv(e); else closeEv(); });
+}
+$('#bellBtn').onclick = openBell;
 function openEv(e){
   const c = CATS[e.cat]||CATS.grade, card = $('#card'), t = taskOf(e);
   card.style.setProperty('--c', `var(${c[1]})`);
@@ -389,8 +443,18 @@ function openEv(e){
     if(t.memo) rows += `<dt>메모</dt><dd>${esc(t.memo)}</dd>`;
   } else if(e.memo) rows += `<dt>메모</dt><dd>${esc(e.memo)}</dd>`;
   card.innerHTML = `<div class="card-hd"><div class="tile"><span class="num">${ds.getDate()}</span><small>${ds.getMonth()+1}월 · ${WD[ds.getDay()]}</small></div><div><span class="tag">${esc(t?'업무 마감':c[0])}</span><h2 id="evTitle">${esc(e.title)}</h2></div></div>` +
-    `<div class="card-bd"><dl>${rows}${e.own&&e.createdBy?`<dt>입력</dt><dd class="empty">${esc(e.createdBy)}</dd>`:''}</dl></div><div class="card-ft" id="evFt">${t?`<a class="btn fill" href="#task-${esc(t.id)}" style="display:inline-flex;align-items:center;text-decoration:none">업무 페이지 열기</a>`:''}${e.own||(e.gid&&!e.rec)?`<button class="btn warn" id="evDel" type="button" style="margin-right:auto">삭제</button><button class="btn" id="evEdit" type="button">수정</button>`:''}${e.gid&&e.rec?`<span class="empty" style="margin-right:auto">반복 일정은 구글 캘린더에서 고쳐 주세요.</span>`:''}<button class="btn" id="closeEv" type="button">닫기</button></div>`;
+    `<div class="card-bd"><dl>${rows}${e.own&&e.createdBy?`<dt>입력</dt><dd class="empty">${esc(e.createdBy)}</dd>`:''}</dl>${t?'':`<div class="blk" id="evCkBlk"><h3>반별 확인 <small id="evCkCount"></small></h3><div class="checks" id="evChecks"></div></div><div class="blk"><h3>의견 <small id="evCCount"></small></h3><div id="evCmts"></div><div class="addc"><textarea id="evCText" rows="2" placeholder="의견을 남겨 주세요."></textarea><button class="btn fill" id="evCAdd" type="button">남기기</button></div></div>`}</div><div class="card-ft" id="evFt">${t?`<a class="btn fill" href="#task-${esc(t.id)}" style="display:inline-flex;align-items:center;text-decoration:none">업무 페이지 열기</a>`:''}${e.own||(e.gid&&!e.rec)?`<button class="btn warn" id="evDel" type="button" style="margin-right:auto">삭제</button><button class="btn" id="evEdit" type="button">수정</button>`:''}${e.gid&&e.rec?`<span class="empty" style="margin-right:auto">반복 일정은 구글 캘린더에서 고쳐 주세요.</span>`:''}<button class="btn" id="closeEv" type="button">닫기</button></div>`;
   $('#ov').classList.add('on'); $('#ov').dataset.form = ''; $('#closeEv').focus();
+  curEv = t ? null : e;
+  if(curEv){
+    const k = evKey(e), meta = {title:e.title, d:e.d, cal:e.cal||'', own:!!e.own};
+    refreshEvParts();
+    $('#evCkBlk').addEventListener('click', ev => { const b = ev.target.closest('#evAskOn,#evAskOff'); if(!b) return; b.disabled = true;
+      Store.noteSet(k, meta, {ask: b.id==='evAskOn'}).then(refreshEvParts).catch(err=>note('저장하지 못했습니다: '+err.message)); });
+    $('#evChecks').onclick = ev => { const b = ev.target.closest('[data-c]'); if(!b || b.disabled) return; const on = b.getAttribute('aria-pressed')==='true'; Store.noteCheck(k, meta, b.dataset.c, on ? null : {by:myName(),at:stamp()}).then(refreshEvParts).catch(err=>note('저장하지 못했습니다: '+err.message)); };
+    $('#evCAdd').onclick = () => { const v = $('#evCText').value.trim(); if(!v) return; $('#evCText').value='';
+      Store.noteComment(k, meta, {by:myName(),cls:me.cls,email:me.email,text:v,at:stamp()}).then(refreshEvParts).catch(err=>note('저장하지 못했습니다: '+err.message)); };
+  }
   if(e.own){
     $('#evEdit').onclick = () => openEvForm(myEvents.find(x=>x.id===e.id), e.d);
     $('#evDel').onclick = () => { $('#evFt').innerHTML = `<span style="margin-right:auto">이 일정을 삭제할까요?</span><button class="btn warn" id="evDelY" type="button">삭제</button><button class="btn" id="closeEv" type="button">취소</button>`;
@@ -461,7 +525,7 @@ function openEvForm(e, k){
     }catch(err){ $('#fSave').disabled = false; $('#fMsg').textContent = '저장하지 못했습니다. 다시 눌러 주세요.'; }
   };
 }
-const closeEv = () => $('#ov').classList.remove('on');
+const closeEv = () => { $('#ov').classList.remove('on'); curEv = null; };
 
 /* ===== 업무 목록 ===== */
 function tcard(t){
@@ -530,7 +594,7 @@ function renderTask(id){
   refreshTaskParts(t);
   $('#tSeg').onclick = e => { const b = e.target.closest('[data-s]'); if(b){ Store.patch(id,{status:b.dataset.s}).then(rerender); } };
   $('#tChecks').onclick = e => { const b = e.target.closest('[data-c]'); if(!b) return; const on = b.getAttribute('aria-pressed')==='true'; Store.patch(id,{[`checks.${b.dataset.c}`]: on ? null : {by:myName(),at:stamp()}}).then(rerender); };
-  $('#cAdd').onclick = () => { const v = $('#cText').value.trim(); if(!v) return; $('#cText').value=''; Store.comment(id,{by:myName(),text:v,at:stamp()}).then(rerender); };
+  $('#cAdd').onclick = () => { const v = $('#cText').value.trim(); if(!v) return; $('#cText').value=''; Store.comment(id,{by:myName(),cls:me.cls,email:me.email,text:v,at:stamp()}).then(rerender); };
   $('#tDel').onclick = () => { $('#tDanger').innerHTML = `<span style="margin-right:auto">이 업무를 삭제할까요? 되돌릴 수 없습니다.</span><button class="btn warn" id="tDelY" type="button">삭제</button><button class="btn" id="tDelN" type="button">취소</button>`;
     $('#tDelY').onclick = () => Store.remove(id).then(()=>{ location.hash='tasks'; });
     $('#tDelN').onclick = () => renderTask(id); };
@@ -553,7 +617,7 @@ function render(){
   document.querySelectorAll('nav.tabs a[id]').forEach(a => a.setAttribute('aria-current', a.id==='tab-'+(/^(task|edit)-/.test(view)?'tasks':view) ? 'page' : 'false'));
   if(view==='week') renderWeek(); else if(view==='month') renderMonth(); else if(view==='tasks') renderTasks(); else if(view==='task-new'){ if(!$('#nForm')) renderForm(null); } else if(view.startsWith('edit-')){ if(!$('#nForm')) renderForm(view.slice(5)); } else renderTask(view.slice(5));
 }
-const rerender = () => render();
+const rerender = () => { render(); updateBell(); };
 function route(){ const h = location.hash.slice(1); view = /^(week|month|tasks|(task|edit)-[\w-]+)$/.test(h) ? h : 'week'; closeEv(); $('#view').innerHTML = ''; delete $('#view').dataset.task; render(); scrollTo(0,0); }
 addEventListener('hashchange', route);
 let rz; addEventListener('resize', () => { clearTimeout(rz); rz = setTimeout(() => view==='month' && renderMonth(), 150); });
@@ -639,7 +703,7 @@ async function boot(){
   fb = await firebaseStore();
   $('#loginBtn').onclick = () => (fb.auth.currentUser ? loadCalendar(true) : login()).catch(e=>note('로그인하지 못했습니다: '+(e.code||e.message)));
   fb.A.onAuthStateChanged(fb.auth, async u => {
-    if(!u){ $('#myCls').closest('label').hidden = false; $('#whoText').textContent = '로그인해 주세요'; $('#loginBtn').textContent = '구글 계정으로 로그인'; tasks = []; calEvents = []; renderCalToggles(); note('구글 계정으로 로그인해 주세요.'); render(); return; }
+    if(!u){ $('#bellBtn').hidden = true; $('#myCls').closest('label').hidden = false; $('#whoText').textContent = '로그인해 주세요'; $('#loginBtn').textContent = '구글 계정으로 로그인'; tasks = []; calEvents = []; renderCalToggles(); note('구글 계정으로 로그인해 주세요.'); render(); return; }
     if(!(await allowed(u.email))){ await fb.A.signOut(fb.auth); note('등록되지 않은 계정입니다. 6학년 업무 공유 관리자에게 등록을 요청해 주세요.'); return; }
     me.name = u.displayName || ''; me.email = u.email;
     const mc = memberInfo && typeof memberInfo.name==='string' ? memberInfo.name.trim() : '';
