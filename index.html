@@ -305,16 +305,21 @@ async function firebaseStore(){
   const col = F.collection(db,'tasks');
   return {
     auth, A,
-    async appConfig(){ try{ const d = await F.getDoc(F.doc(db,'config','app')); return d.exists() ? d.data() : null; }catch{ return null; } },
     async member(email){ try{ const d = await F.getDoc(F.doc(db,'members',email)); return d.exists() ? (d.data()||{}) : null; }catch{ return null; } },
     start(cb){
       F.onSnapshot(col, s => { tasks = s.docs.map(d=>({id:d.id,...d.data()})); cb(); }, e => note('업무 목록을 불러오지 못했습니다. 허용된 계정인지 확인해 주세요.'));
       F.onSnapshot(F.collection(db,'events'), s => { myEvents = s.docs.map(d=>({id:d.id,...d.data()})); cb(); }, e => note('일정을 불러오지 못했습니다. Firestore 규칙을 다시 게시해 주세요.'));
+      F.onSnapshot(F.doc(db,'config','calendar'), d => {
+        if(!d.exists()){ note('구글 캘린더 정보가 아직 없습니다. 관리자가 calendar-feed.gs 설치를 마쳐야 합니다.'); return; }
+        try{ const data = JSON.parse(d.data().json || '{}'); ls.set('gs-calcache', data); showCal(data, false); }catch{ note('구글 캘린더 정보를 읽지 못했습니다.'); }
+      }, e => note('구글 캘린더 정보를 불러오지 못했습니다. (' + (e.code||e.message) + ')'));
       F.onSnapshot(F.collection(db,'notes'), s => { const mine = seenDocId(); notesMap = {}; s.docs.forEach(d => { if(d.id.startsWith('_seen_')){ if(d.id===mine) seenData = d.data(); } else notesMap[d.id] = d.data(); }); notesLoaded = true; refreshEvParts(); if(curEv) markSeen(evKey(curEv)); cb(); }, e => {});
     },
     async noteCheck(k, meta, cls, v){ await F.setDoc(F.doc(db,'notes',k), {...meta, checks:{[cls]: v===null ? F.deleteField() : v}}, {merge:true}); },
     async noteComment(k, meta, c){ await F.setDoc(F.doc(db,'notes',k), {...meta, comments:F.arrayUnion(c)}, {merge:true}); },
     async noteSet(k, meta, f){ await F.setDoc(F.doc(db,'notes',k), {...meta, ...f}, {merge:true}); },
+    async calreq(req){ const ref = F.doc(F.collection(db,'calreq')); await F.setDoc(ref, req); return ref; },
+    watchReq(ref, done){ let t; const stop = F.onSnapshot(ref, d => { if(!d.exists()){ stop(); clearTimeout(t); done(null); } else if(d.data().error){ stop(); clearTimeout(t); done(d.data().error); } }, () => {}); t = setTimeout(() => { stop(); done('timeout'); }, 180000); },
     seenSave(id, v){ F.setDoc(F.doc(db,'notes',id), {all:v.all||'', each:v.each||{}}).catch(()=>{}); },
     async evCreate(e){ const {id,...rest} = e; await F.setDoc(F.doc(db,'events',id), rest); },
     async evPatch(id,f){ await F.updateDoc(F.doc(db,'events',id), f); },
@@ -481,7 +486,7 @@ function openEv(e){
   } else if(e.gid && !e.rec){
     $('#evEdit').onclick = () => openEvForm(e, e.d);
     $('#evDel').onclick = () => { $('#evFt').innerHTML = `<span style="margin-right:auto">구글 캘린더 「${esc(e.cal)}」에서도 지워집니다. 삭제할까요?</span><button class="btn warn" id="evDelY" type="button">삭제</button><button class="btn" id="closeEv" type="button">취소</button>`;
-      $('#evDelY').onclick = async () => { $('#evDelY').disabled = true; try{ await gcalAction('delete', e, {}); closeEv(); await loadCalendar(true); }catch(err){ $('#evFt').innerHTML = `<span class="empty" style="margin-right:auto">${esc(err.message)}</span><button class="btn" id="closeEv" type="button">닫기</button>`; } }; };
+      $('#evDelY').onclick = async () => { $('#evDelY').disabled = true; try{ await gcalAction('delete', e, {}); closeEv(); }catch(err){ $('#evFt').innerHTML = `<span class="empty" style="margin-right:auto">${esc(err.message)}</span><button class="btn" id="closeEv" type="button">닫기</button>`; } }; };
   }
 }
 
@@ -500,12 +505,19 @@ function openAdd(k){
   $('#addTask').onclick = () => { newDue = k; closeEv(); location.hash = 'task-new'; };
   $('#addEv').focus();
 }
+/* 구글 캘린더 수정·삭제: 요청을 Firestore calreq에 남기면 관리자 계정의 Apps Script가 1분 안에 반영합니다.
+   (icedu.kr 계정 브라우저에서도 막히지 않도록 페이지는 Apps Script를 직접 부르지 않습니다) */
 async function gcalAction(action, e, f){
-  if(!feed?.calendarUrl || !fb?.auth.currentUser) throw new Error('로그인 후 다시 시도해 주세요.');
-  const tok = await fb.auth.currentUser.getIdToken();
-  const q = new URLSearchParams({k:feed.calendarKey||'', action, cal:e.cal, id:e.gid, tok, ...f});
-  const r = await jsonp(`${feed.calendarUrl}?${q}`);
-  if(!r || r.error) throw new Error(r?.error || '구글 캘린더에 반영하지 못했습니다.');
+  if(!fb?.auth.currentUser || !Store.calreq) throw new Error('로그인 후 다시 시도해 주세요.');
+  const ref = await Store.calreq({action, cal:e.cal, id:e.gid, ...f, email:fb.auth.currentUser.email, at:stamp()});
+  if(action === 'delete') calEvents = calEvents.filter(x => x.gid !== e.gid);
+  else calEvents = calEvents.map(x => x.gid !== e.gid ? x : mapFeed([{id:e.gid, cal:e.cal, rec:false, title:f.title, allDay:!f.t, start:f.d + (f.t ? 'T' + f.t : ''), end:(f.e || f.d) + (f.t ? 'T' + (f.t2 || f.t) : ''), place:f.place, memo:f.memo}])[0]);
+  render(); note('구글 캘린더에 반영하는 중입니다. 1분 정도 걸립니다.');
+  Store.watchReq(ref, err => {
+    if(!err) note('구글 캘린더에 반영했습니다.');
+    else if(err === 'timeout') note('요청은 접수되었는데 아직 반영되지 않았습니다. 관리자에게 Apps Script 상태 확인을 부탁해 주세요.');
+    else { note('구글 캘린더에 반영하지 못했습니다: ' + err); const c = ls.get('gs-calcache', null); if(c) showCal(c, false); }
+  });
 }
 function openEvForm(e, k){
   const card = $('#card'), x = e || {d:k, cat:'grade'}, g = !!x.gid;
@@ -532,7 +544,7 @@ function openEvForm(e, k){
     if(g){
       try{
         await gcalAction('update', x, {title, d, e: en && en > d ? en : '', t:$('#fT').value, t2:$('#fT2').value, place:$('#fPlace').value.trim(), memo:$('#fMemo').value});
-        closeEv(); await loadCalendar(true);
+        closeEv();
       }catch(err){ $('#fSave').disabled = false; $('#fMsg').textContent = err.message; }
       return;
     }
@@ -668,9 +680,9 @@ $('#today').onclick = () => { cursor = today(); selected = today(); render(); };
 $('#legend').innerHTML = Object.values(CATS).map(([n,v]) => `<span><i class="dot" style="--c:var(${v})"></i>${esc(n)}</span>`).join('');
 
 /* ===== 로그인 + 캘린더 =====
-   캘린더는 관리자 계정의 Apps Script(calendar-feed.gs)가 내보내는 주소에서 자동으로 읽습니다.
-   주소와 열쇠는 공개 코드가 아니라 Firestore config/app 문서(calendarUrl, calendarKey)에 둡니다. */
-let fb = null, memberInfo = null, feed = null;
+   구글 캘린더 일정은 관리자 계정의 Apps Script(calendar-feed.gs)가 몇 분마다 Firestore config/calendar 문서에 넣어 두고,
+   페이지는 Firestore에서만 읽습니다. (icedu.kr 계정 브라우저에서 Apps Script 주소가 막히는 문제를 피하기 위해) */
+let fb = null, memberInfo = null;
 const allowed = async email => { memberInfo = await fb.member(String(email||'').toLowerCase()); return !!memberInfo; };
 async function login(){
   const {auth, A} = fb, p = new A.GoogleAuthProvider();
@@ -693,27 +705,6 @@ function showCal(data, fromCache){
   const at = data.updated ? new Date(data.updated) : null;
   note(`구글 캘린더 일정과 업무 마감일입니다.${at?` (캘린더 ${at.getMonth()+1}/${at.getDate()} ${pad(at.getHours())}:${pad(at.getMinutes())} 기준${fromCache?', 새로 불러오는 중…':''})`:''}`);
 }
-let jn = 0;
-function jsonp(url){
-  return new Promise((ok, no) => {
-    const cb = '__gsCal' + (++jn), el = document.createElement('script');
-    const done = () => { delete window[cb]; el.remove(); clearTimeout(t); };
-    const t = setTimeout(() => { done(); no(new Error('응답 시간 초과')); }, 25000);
-    window[cb] = d => { done(); ok(d); };
-    el.onerror = () => { done(); no(new Error('주소에 연결하지 못했습니다')); };
-    el.src = url + '&callback=' + cb; document.head.appendChild(el);
-  });
-}
-async function loadCalendar(fresh){
-  if(!feed?.calendarUrl) { note('캘린더 연결 주소가 아직 등록되지 않았습니다. 관리자 설정이 필요합니다.'); return; }
-  $('#loginBtn').disabled = true;
-  try{
-    const data = await jsonp(`${feed.calendarUrl}?k=${encodeURIComponent(feed.calendarKey||'')}${fresh?'&fresh=1':''}`);
-    if(data.error) throw new Error(data.error);
-    ls.set('gs-calcache', data); showCal(data, false);
-  }catch(e){ note('캘린더를 불러오지 못했습니다. 잠시 후 「일정 새로고침」을 눌러 주세요. (' + String(e.message||e).slice(0,80) + ')'); }
-  $('#loginBtn').disabled = false;
-}
 async function boot(){
   if(!CONFIG.firebase){
     $('#loginBtn').disabled = true; $('#loginBtn').title = '미리보기에서는 로그인이 꺼져 있습니다';
@@ -721,18 +712,17 @@ async function boot(){
   }
   calEvents = []; note('불러오는 중…'); route();
   fb = await firebaseStore();
-  $('#loginBtn').onclick = () => (fb.auth.currentUser ? loadCalendar(true) : login()).catch(e=>note('로그인하지 못했습니다: '+(e.code||e.message)));
+  $('#loginBtn').onclick = () => login().catch(e=>note('로그인하지 못했습니다: '+(e.code||e.message)));
   fb.A.onAuthStateChanged(fb.auth, async u => {
-    if(!u){ $('#bellBtn').hidden = true; seenData = null; notesLoaded = false; $('#myCls').closest('label').hidden = false; $('#whoText').textContent = '로그인해 주세요'; $('#loginBtn').textContent = '구글 계정으로 로그인'; tasks = []; calEvents = []; renderCalToggles(); note('구글 계정으로 로그인해 주세요.'); render(); return; }
+    if(!u){ $('#bellBtn').hidden = true; seenData = null; notesLoaded = false; $('#myCls').closest('label').hidden = false; $('#whoText').textContent = '로그인해 주세요'; $('#loginBtn').textContent = '구글 계정으로 로그인'; $('#loginBtn').hidden = false; tasks = []; calEvents = []; renderCalToggles(); note('구글 계정으로 로그인해 주세요.'); render(); return; }
     if(!(await allowed(u.email))){ await fb.A.signOut(fb.auth); note('등록되지 않은 계정입니다. 6학년 업무 공유 관리자에게 등록을 요청해 주세요.'); return; }
     me.name = u.displayName || ''; me.email = u.email;
     const mc = memberInfo && typeof memberInfo.name==='string' ? memberInfo.name.trim() : '';
     if(mc){ me.cls = mc; $('#myCls').closest('label').hidden = true; }
     $('#whoText').textContent = (mc ? mc + ' · ' : '') + (u.displayName || u.email);
-    $('#loginBtn').textContent = '일정 새로고침';
+    $('#loginBtn').hidden = true;
     Store = fb; Store.start(rerender);
     const cached = ls.get('gs-calcache', null); if(cached) showCal(cached, true);
-    feed = await fb.appConfig(); loadCalendar();
   });
 }
 boot();
