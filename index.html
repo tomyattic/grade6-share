@@ -327,11 +327,11 @@ let tasks = [], calEvents = SAMPLE.slice(), myEvents = [], notesMap = {}, posts 
 const Local = {
   start(cb){ tasks = ls.get('gs-tasks', null) || JSON.parse(JSON.stringify(SAMPLE_TASKS)); myEvents = ls.get('gs-events', []); notesMap = ls.get('gs-notes', {}); posts = ls.get('gs-posts', null) || JSON.parse(JSON.stringify(SAMPLE_POSTS)); links = ls.get('gs-links', null) || JSON.parse(JSON.stringify(SAMPLE_LINKS)); cb(); },
   _save(){ ls.set('gs-tasks', tasks); ls.set('gs-events', myEvents); ls.set('gs-notes', notesMap); ls.set('gs-posts', posts); ls.set('gs-links', links); },
-  _list(col){ return col === 'requests' ? posts : links; },
+  _list(col){ return col === 'links' ? links : posts; },
   async add(col, o){ this._list(col).push(o); this._save(); },
   async upd(col, id, f){ const t = this._list(col).find(x=>x.id===id); if(!t) return; for(const [k,v] of Object.entries(f)){ const p = k.split('.'); if(p.length===2){ t[p[0]] = t[p[0]]||{}; if(v===null) delete t[p[0]][p[1]]; else t[p[0]][p[1]] = v; } else t[k] = v; } this._save(); },
   async push(col, id, field, v){ const t = this._list(col).find(x=>x.id===id); if(t){ (t[field] = t[field]||[]).push(v); this._save(); } },
-  async del(col, id){ if(col === 'requests') posts = posts.filter(x=>x.id!==id); else links = links.filter(x=>x.id!==id); this._save(); },
+  async del(col, id){ if(col !== 'links') posts = posts.filter(x=>x.id!==id); else links = links.filter(x=>x.id!==id); this._save(); },
   async noteCheck(k, meta, cls, v){ const n = notesMap[k] = {...(notesMap[k]||{}), ...meta}; n.checks = n.checks||{}; if(v===null) delete n.checks[cls]; else n.checks[cls] = v; this._save(); },
   async noteComment(k, meta, c){ const n = notesMap[k] = {...(notesMap[k]||{}), ...meta}; (n.comments = n.comments||[]).push(c); this._save(); },
   async noteSet(k, meta, f){ notesMap[k] = {...(notesMap[k]||{}), ...meta, ...f}; this._save(); },
@@ -355,7 +355,9 @@ async function firebaseStore(){
     start(cb){
       F.onSnapshot(col, s => { tasks = s.docs.map(d=>({id:d.id,...d.data()})); cb(); }, e => note('업무 목록을 불러오지 못했습니다. 허용된 계정인지 확인해 주세요.'));
       F.onSnapshot(F.collection(db,'events'), s => { myEvents = s.docs.map(d=>({id:d.id,...d.data()})); cb(); }, e => note('일정을 불러오지 못했습니다. Firestore 규칙을 다시 게시해 주세요.'));
-      F.onSnapshot(F.collection(db,'requests'), s => { posts = s.docs.map(d=>({id:d.id,...d.data()})); cb(); }, e => {});
+      let pub = [], priv = []; const merge = () => { posts = pub.concat(priv); cb(); };
+      F.onSnapshot(F.collection(db,'requests'), s => { pub = s.docs.map(d=>({id:d.id,...d.data()})); merge(); }, e => {});
+      if(me.cls) F.onSnapshot(F.query(F.collection(db,'msgs'), F.where('aud','array-contains', me.cls)), s => { priv = s.docs.map(d=>({id:d.id,...d.data()})); merge(); }, e => note('대상 지정 글을 불러오지 못했습니다. 관리자가 Firestore 규칙을 다시 게시해야 합니다.'));
       F.onSnapshot(F.collection(db,'links'), s => { links = s.docs.map(d=>({id:d.id,...d.data()})); cb(); }, e => { linksErr = true; });
       F.onSnapshot(F.doc(db,'config','calendar'), d => {
         if(!d.exists()){ note('구글 캘린더 정보가 아직 없습니다. 관리자가 calendar-feed.gs 설치를 마쳐야 합니다.'); return; }
@@ -726,6 +728,8 @@ function refreshTaskParts(t){
 }
 
 /* ===== 공통: 반별 확인 칸 ===== */
+const scopeOf = p => p.ask ? (p.to?.length ? p.to.slice() : scopeList(p.ask)) : [];
+const postCol = p => p && p.to?.length ? 'msgs' : 'requests';
 const scopeList = a => a === 'grade' ? CONFIG.classes.concat(CONFIG.specials||[]) : a ? CONFIG.classes : [];
 const isMember = () => CONFIG.classes.concat(CONFIG.specials||[]).includes(me.cls);
 const kcol = k => `var(${CONFIG.postKinds[k]||'--ink'})`;
@@ -753,12 +757,12 @@ function renderHome(){
     tasks.filter(t => t.status!=='done' && CONFIG.classes.includes(mine) && !(t.checks||{})[mine]).sort((a,b)=>(a.due||'9').localeCompare(b.due||'9')).slice(0,8)
       .forEach(t => todo += hrow('업무', `<b>${esc(t.title)}</b><small>${t.due?md(t.due)+' 마감 · ':''}우리 반 체크 전</small>`, t.due?dday(t.due):'', `href="#task-${esc(t.id)}"`, t.due && t.due<=tk));
     allEvents().filter(e => !e.taskId && e.d >= tk).forEach(e => { const n = notesMap[evKey(e)]; if(n?.ask && scopeList(n.ask).includes(mine) && !(n.checks||{})[mine]) todo += hrow(shortD(e.d), `<b>${esc(e.title)}</b><small>일정 · 확인 요청</small>`, '', `data-i="${reg(e)}"`); });
-    posts.filter(p => p.ask && scopeList(p.ask).includes(mine) && !(p.checks||{})[mine]).forEach(p => todo += hrow(ktag(p.kind), `<b>${esc(p.title)}</b><small>${esc(p.by)} · ${esc(when(p.at))} · 확인 요청</small>`, '', `href="#post-${esc(p.id)}"`));
+    posts.filter(p => p.ask && scopeOf(p).includes(mine) && !(p.checks||{})[mine]).forEach(p => todo += hrow(ktag(p.kind), `<b>${esc(p.title)}</b><small>${esc(p.by)} · ${esc(when(p.at))} · 확인 요청</small>`, '', `href="#post-${esc(p.id)}"`));
   }
   // 4) 확인 받는 중 (진행 상황)
   let prog = '';
   allEvents().filter(e => !e.taskId && e.d >= tk).forEach(e => { const n = notesMap[evKey(e)]; if(!n?.ask) return; const L = scopeList(n.ask), miss = L.filter(c => !(n.checks||{})[c]); if(miss.length) prog += hrow(shortD(e.d), `<b>${esc(e.title)}</b><small>미확인 ${esc(miss.join(', '))}</small>`, `${L.length-miss.length}/${L.length}`, `data-i="${reg(e)}"`); });
-  posts.filter(p => p.ask).forEach(p => { const L = scopeList(p.ask), miss = L.filter(c => !(p.checks||{})[c]); if(miss.length) prog += hrow(ktag(p.kind), `<b>${esc(p.title)}</b><small>미확인 ${esc(miss.join(', '))}</small>`, `${L.length-miss.length}/${L.length}`, `href="#post-${esc(p.id)}"`); });
+  posts.filter(p => p.ask).forEach(p => { const L = scopeOf(p), miss = L.filter(c => !(p.checks||{})[c]); if(miss.length) prog += hrow(ktag(p.kind), `<b>${esc(p.title)}</b><small>미확인 ${esc(miss.join(', '))}</small>`, `${L.length-miss.length}/${L.length}`, `href="#post-${esc(p.id)}"`); });
   // 5) 새 의견, 6) 처리 안 된 요청
   const un = unread(); homeUnread = un;
   const nl = un.slice(0,6).map((c,i) => hrow(esc(when(c.at)), `<b>${esc(c.title||'')}</b><small>${esc(c.by)} · ${esc(String(c.text).slice(0,60))}</small>`, '', `data-hn="${i}"`)).join('');
@@ -779,8 +783,8 @@ let homeUnread = [];
 /* ===== 소통 게시판: [공지] [요청] [협의] ===== */
 let boardF = '전체';
 function pcard(p){
-  const L = scopeList(p.ask), n = L.filter(c => (p.checks||{})[c]).length, nw = newIn('post:'+p.id);
-  return `<a class="pcard${nw?' new':''}" href="#post-${esc(p.id)}">${ktag(p.kind)}<b>${esc(p.title)}</b>${nw?'<span class="nw">새 의견</span>':''}<span class="meta"><span>${esc(p.by)} · ${esc(when(p.at))}</span>${p.kind==='요청'?`<span style="font-weight:700;color:${p.status==='done'?'var(--mute)':'var(--red)'}">${p.status==='done'?'처리 완료':'접수'}</span>`:''}${L.length?`<span>확인 ${n}/${L.length}</span>`:''}${p.comments?.length?`<span>의견 ${p.comments.length}</span>`:''}</span></a>`;
+  const L = scopeOf(p), n = L.filter(c => (p.checks||{})[c]).length, nw = newIn('post:'+p.id);
+  return `<a class="pcard${nw?' new':''}" href="#post-${esc(p.id)}">${ktag(p.kind)}<b>${esc(p.title)}</b>${nw?'<span class="nw">새 의견</span>':''}<span class="meta">${p.to?.length?`<span style="font-weight:700">🔒 ${esc(p.to.join(', '))}에게</span>`:''}<span>${esc(p.by)} · ${esc(when(p.at))}</span>${p.kind==='요청'?`<span style="font-weight:700;color:${p.status==='done'?'var(--mute)':'var(--red)'}">${p.status==='done'?'처리 완료':'접수'}</span>`:''}${L.length?`<span>확인 ${n}/${L.length}</span>`:''}${p.comments?.length?`<span>의견 ${p.comments.length}</span>`:''}</span></a>`;
 }
 function renderBoard(){
   const kinds = ['전체', ...Object.keys(CONFIG.postKinds)];
@@ -799,25 +803,26 @@ function renderPost(id){
   $('#view').innerHTML = `<div class="tpage"><div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap"><a class="back" href="#board">‹ 소통</a><a class="back" href="#pedit-${esc(p.id)}" style="border-color:var(--ink)">수정</a></div>
    <div>${ktag(p.kind)}</div><h2 class="ttitle" style="margin:4px 0 0">${esc(p.title)}</h2>
    <p class="empty" style="margin:8px 0 0">${esc(p.by)} · ${esc(when(p.at))}${p.updatedAt?` · 수정 ${esc(when(p.updatedAt))}`:''}</p>
+   ${p.to?.length?`<p style="margin:6px 0 0;font-weight:700">🔒 받는 사람: ${esc(p.to.join(', '))} <span class="empty" style="font-weight:400">(이분들과 쓴 사람만 볼 수 있습니다)</span></p>`:''}
    ${p.kind==='요청'?`<div class="seg" id="pSeg" style="--sc:var(--ink)"></div>`:''}
    <div class="pbody">${p.body?esc(p.body):'<span class="empty">내용 없음</span>'}</div>
-   ${p.ask?`<div class="blk"><h3>${p.ask==='grade'?'학년 전체 확인':'학급 확인'} <small id="ckCount"></small></h3><div class="checks" id="pChecks"></div></div>`:''}
+   ${p.ask?`<div class="blk"><h3>${p.to?.length?'받는 분 확인':p.ask==='grade'?'학년 전체 확인':'학급 확인'} <small id="ckCount"></small></h3><div class="checks" id="pChecks"></div></div>`:''}
    <div class="blk"><h3>의견 <small id="cCount"></small></h3><div id="tCmts"></div>
     <div class="addc"><textarea id="cText" rows="2" placeholder="의견을 남겨 주세요."></textarea><button class="btn fill" id="cAdd" type="button">남기기</button></div></div>
    <div class="danger" id="tDanger"><a class="btn fill" href="#board" style="display:inline-flex;align-items:center;text-decoration:none;margin-right:auto">‹ 목록으로</a><a class="btn" href="#pedit-${esc(p.id)}" style="display:inline-flex;align-items:center;text-decoration:none;color:inherit">수정</a><button class="btn warn" id="tDel" type="button">삭제</button></div></div>`;
   refreshPostParts(p); markSeen('post:'+p.id);
   const err = e => note('저장하지 못했습니다: ' + (e.message||e));
-  if($('#pSeg')) $('#pSeg').onclick = e => { const b = e.target.closest('[data-s]'); if(b) Store.upd('requests', id, {status:b.dataset.s, doneBy: b.dataset.s==='done'?myName():null}).then(rerender).catch(err); };
-  if($('#pChecks')) $('#pChecks').onclick = e => { const b = e.target.closest('[data-c]'); if(!b || b.disabled) return; const on = b.getAttribute('aria-pressed')==='true'; Store.upd('requests', id, {[`checks.${b.dataset.c}`]: on ? null : {by:myName(),at:stamp()}}).then(rerender).catch(err); };
-  $('#cAdd').onclick = () => { const v = $('#cText').value.trim(); if(!v) return; $('#cText').value=''; Store.push('requests', id, 'comments', {by:myName(),cls:me.cls,email:me.email,text:v,at:stamp()}).then(rerender).catch(err); };
+  if($('#pSeg')) $('#pSeg').onclick = e => { const b = e.target.closest('[data-s]'); if(b) Store.upd(postCol(p), id, {status:b.dataset.s, doneBy: b.dataset.s==='done'?myName():null}).then(rerender).catch(err); };
+  if($('#pChecks')) $('#pChecks').onclick = e => { const b = e.target.closest('[data-c]'); if(!b || b.disabled) return; const on = b.getAttribute('aria-pressed')==='true'; Store.upd(postCol(p), id, {[`checks.${b.dataset.c}`]: on ? null : {by:myName(),at:stamp()}}).then(rerender).catch(err); };
+  $('#cAdd').onclick = () => { const v = $('#cText').value.trim(); if(!v) return; $('#cText').value=''; Store.push(postCol(p), id, 'comments', {by:myName(),cls:me.cls,email:me.email,text:v,at:stamp()}).then(rerender).catch(err); };
   $('#tDel').onclick = () => { $('#tDanger').innerHTML = `<span style="margin-right:auto">이 글을 삭제할까요? 되돌릴 수 없습니다.</span><button class="btn warn" id="tDelY" type="button">삭제</button><button class="btn" id="tDelN" type="button">취소</button>`;
-    $('#tDelY').onclick = () => Store.del('requests', id).then(()=>{ location.hash='board'; }).catch(err);
+    $('#tDelY').onclick = () => Store.del(postCol(p), id).then(()=>{ location.hash='board'; }).catch(err);
     $('#tDelN').onclick = () => renderPost(id); };
 }
 function refreshPostParts(p){
   if($('#pSeg')) $('#pSeg').innerHTML = [['open','접수'],['done','처리 완료']].map(([k,n])=>`<button type="button" data-s="${k}" aria-pressed="${(p.status||'open')===k}">${n}</button>`).join('');
   if($('#pChecks')){
-    const L = scopeList(p.ask), ck = p.checks||{}, mine = L.includes(me.cls) ? me.cls : '';
+    const L = scopeOf(p), ck = p.checks||{}, mine = L.includes(me.cls) ? me.cls : '';
     $('#pChecks').classList.toggle('c8', L.length > 6);
     $('#pChecks').innerHTML = L.map(c=>{ const x = ck[c]; return `<button type="button" class="ck" data-c="${esc(c)}" aria-pressed="${!!x}"${x?` title="${esc(x.by)} · ${esc(when(x.at))}"`:''}${c===mine?'':' disabled'}><b>${esc(c)}</b><small>${x?'확인함':c===mine?'눌러서 확인':'미확인'}</small></button>`; }).join('');
     $('#ckCount').textContent = `${L.filter(c=>ck[c]).length} / ${L.length} 확인`;
@@ -833,19 +838,27 @@ function renderPForm(id){
   $('#view').innerHTML = `<form class="tpage" id="nForm"><a class="back" href="${p?'#post-'+esc(p.id):'#board'}">‹ ${p?'글로 돌아가기':'소통'}</a>
    <input class="ttitle" id="pTitle" placeholder="제목" value="${esc(p?.title||'')}" required>
    <div class="fields" style="margin-top:16px"><label>말머리<select id="pKind">${Object.keys(CONFIG.postKinds).map(k=>`<option${k===kind?' selected':''}>${esc(k)}</option>`).join('')}</select></label>
+    <div style="grid-column:1/-1"><span style="font-size:14px;font-weight:700;color:var(--mute)">받는 사람</span>${p ? `<p style="margin:4px 0 0">${p.to?.length ? '🔒 ' + esc(p.to.join(', ')) + ' (바꿀 수 없습니다)' : '6학년 전체'}</p>` : `
+     <div class="fchips" id="pTo" style="margin:6px 0 0"><button type="button" data-to="" aria-pressed="true">전체</button>${CONFIG.classes.concat(CONFIG.specials||[]).filter(c=>c!==me.cls).map(c=>`<button type="button" data-to="${esc(c)}" aria-pressed="false">${esc(c)}</button>`).join('')}</div>
+     <p class="empty" id="pToHint" style="margin:4px 0 0">모든 선생님이 봅니다.</p>`}</div>
     <label>반별 확인 칸<select id="pAsk"><option value="">만들지 않음</option><option value="grade"${p?.ask==='grade'?' selected':''}>학년 전체 (담임+전담)</option><option value="class"${p?.ask==='class'?' selected':''}>학급 (1~6반)</option></select></label></div>
    <div class="blk" style="margin-top:0"><label>내용<textarea id="pBody" rows="9" placeholder="학생 이름 등 개인정보는 적지 말아 주세요.">${esc(p?.body||'')}</textarea></label></div>
    <p class="saved" id="pMsg"></p>
    <div class="formbtns"><a class="btn" href="${p?'#post-'+esc(p.id):'#board'}" style="display:inline-flex;align-items:center;text-decoration:none;color:inherit">취소</a><button class="btn fill" type="submit" id="pSave">저장</button></div></form>`;
   $('#pTitle').focus();
+  if($('#pTo')) $('#pTo').onclick = e => { const b = e.target.closest('[data-to]'); if(!b) return; const all = $('#pTo [data-to=""]');
+    if(!b.dataset.to){ $('#pTo').querySelectorAll('[data-to]').forEach(x => x.setAttribute('aria-pressed', String(x===all))); }
+    else { b.setAttribute('aria-pressed', String(b.getAttribute('aria-pressed')!=='true')); const any = $('#pTo').querySelector('[data-to]:not([data-to=""])[aria-pressed=true]'); all.setAttribute('aria-pressed', String(!any)); }
+    const sel = [...$('#pTo').querySelectorAll('[data-to]:not([data-to=""])[aria-pressed=true]')].map(x=>x.dataset.to);
+    $('#pToHint').textContent = sel.length ? `🔒 ${sel.join(', ')} 선생님과 나만 볼 수 있습니다.` : '모든 선생님이 봅니다.'; };
   $('#nForm').onsubmit = async ev => {
     ev.preventDefault();
-    const f = {title:$('#pTitle').value.trim(), kind:$('#pKind').value, ask:$('#pAsk').value, body:$('#pBody').value};
+    const f = {title:$('#pTitle').value.trim(), kind:$('#pKind').value, ask:$('#pAsk').value, body:$('#pBody').value, to:[...document.querySelectorAll('#pTo [data-to]:not([data-to=""])[aria-pressed=true]')].map(b=>b.dataset.to)};
     if(!f.title){ $('#pMsg').textContent = '제목을 적어 주세요.'; return; }
     $('#pSave').disabled = true; $('#pMsg').textContent = '저장 중…';
     try{
-      if(p){ await Store.upd('requests', p.id, {...f, ...(f.kind==='요청' && !p.status ? {status:'open'} : {}), updatedBy:myName(), updatedAt:stamp()}); location.hash = 'post-' + p.id; }
-      else { const nid = 'p' + Date.now().toString(36); await Store.add('requests', {id:nid, ...f, ...(f.kind==='요청'?{status:'open'}:{}), checks:{}, comments:[], by:myName(), cls:me.cls, email:me.email, at:stamp()}); location.hash = 'post-' + nid; }
+      if(p){ delete f.to; await Store.upd(postCol(p), p.id, {...f, ...(f.kind==='요청' && !p.status ? {status:'open'} : {}), updatedBy:myName(), updatedAt:stamp()}); location.hash = 'post-' + p.id; }
+      else { const nid = 'p' + Date.now().toString(36); if(f.to.length) f.aud = [...new Set([...f.to, me.cls])]; else delete f.to; await Store.add(f.to ? 'msgs' : 'requests', {id:nid, ...f, ...(f.kind==='요청'?{status:'open'}:{}), checks:{}, comments:[], by:myName(), cls:me.cls, email:me.email, at:stamp()}); location.hash = 'post-' + nid; }
     }catch(e){ $('#pSave').disabled = false; $('#pMsg').textContent = '저장하지 못했습니다: ' + (e.message||e); }
   };
 }
