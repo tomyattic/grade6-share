@@ -887,13 +887,14 @@ function renderPForm(id){
 }
 
 /* ===== 자료: 자주 쓰는 링크 모음 ===== */
-let linksErr = false, linkAdding = false, driveCfg = null;
+let linksErr = false, linkAdding = false, driveCfg = null, linkQ = '';
 function renderLinks(){
   const cats = CONFIG.linkCats, catOf = l => cats.includes(l.cat) ? l.cat : '링크';
   const host = u => { try{ return new URL(u).hostname.replace(/^www\./,''); }catch{ return ''; } };
   const fld = c => driveCfg?.folders?.[c];
-  let h = `<div class="bar"><h2 class="range">자료</h2>${driveCfg?.root?`<a class="btn" href="${esc(driveCfg.root)}" target="_blank" rel="noopener" style="display:inline-flex;align-items:center;text-decoration:none;color:inherit">공유 드라이브 열기 ↗</a>`:''}<button class="btn fill" id="lNew" type="button">+ 링크 추가</button></div>
-   <p class="warnline">파일은 공유 드라이브의 수업자료·업무자료·서식 폴더에 올리면 몇 분 안에 여기에 자동으로 나타납니다. 웹 주소는 「+ 링크 추가」로 넣어 주세요. 학생 개인정보가 담긴 파일은 올리지 말아 주세요.</p>`;
+  let h = `<div class="bar"><h2 class="range">자료</h2>${driveCfg?.root?`<a class="btn" href="${esc(driveCfg.root)}" target="_blank" rel="noopener" style="display:inline-flex;align-items:center;text-decoration:none;color:inherit">자료 폴더 열기 ↗</a>`:''}<button class="btn fill" id="lNew" type="button">+ 링크 추가</button></div>
+   <p class="warnline">파일은 구글 드라이브 자료 폴더에 올리면 몇 분 안에 여기에 나타납니다. 수업자료·업무자료는 주제별 폴더로, 서식은 파일 이름으로 보입니다. 학생 개인정보가 담긴 파일은 올리지 말아 주세요.</p>
+   <input id="lQ" type="search" placeholder="자료 이름으로 찾기" value="${esc(linkQ)}" style="width:min(420px,100%);margin:0 0 18px">`;
   if(linksErr) h += `<p class="note">자료 모음을 불러오지 못했습니다. 관리자가 Firestore 규칙을 다시 게시해야 합니다.</p>`;
   if(linkAdding) h += `<form class="tpage" id="lForm" style="margin-bottom:24px;border:2px solid var(--ink);padding:14px;border-radius:2px">
     <div class="fields"><label style="grid-column:1/-1">이름<input id="lTitle" placeholder="예: 2026 6학년 협의록" required></label>
@@ -901,14 +902,16 @@ function renderLinks(){
      <label>분류<select id="lCat">${cats.map(c=>`<option>${esc(c)}</option>`).join('')}</select></label>
      <label>메모 (선택)<input id="lMemo" placeholder="예: 매주 화요일 협의 결과"></label></div>
     <p class="saved" id="lMsg"></p><div class="formbtns" style="margin-top:0"><button class="btn" type="button" id="lCancel">취소</button><button class="btn fill" type="submit">저장</button></div></form>`;
-  h += cats.map(c => {
-    const L = links.filter(l => catOf(l)===c).sort((a,b)=>(b.at||'').localeCompare(a.at||'') || a.title.localeCompare(b.title,'ko'));
-    if(!L.length && !fld(c)) return '';
+  const listHtml = () => cats.map(c => {
+    const q = linkQ.trim().toLowerCase(), L = links.filter(l => catOf(l)===c && (!q || (l.title+' '+(l.memo||'')).toLowerCase().includes(q))).sort((a,b)=>(b.at||'').localeCompare(a.at||'') || a.title.localeCompare(b.title,'ko'));
+    if(!L.length && (!fld(c) || q)) return '';
+    const fo = (driveCfg?.folderOnly||[]).includes(c), loose = fo ? (driveCfg?.loose?.[c]||0) : 0;
     return `<section class="lgrp tpage"><h3 style="display:flex;align-items:baseline;gap:10px">${esc(c)} <small class="empty">${L.length}</small>${fld(c)?`<a href="${esc(fld(c))}" target="_blank" rel="noopener" class="linkb" style="margin-left:auto;font-size:13px;font-weight:500">폴더 열고 파일 올리기 ↗</a>`:''}</h3>` +
-      (L.length ? L.map(l=>`<div class="lrow"><a href="${esc(l.url)}" target="_blank" rel="noopener"><b>${esc(l.title)} ↗</b><small>${l.src==='drive'?'드라이브 파일':esc(host(l.url))}${l.memo?' · '+esc(l.memo):''}${(()=>{ const ev = Object.values(notesMap).filter(n => (n.links||[]).includes(l.id) && n.d); return ev.length ? ' · 연결 일정 ' + ev.map(n => esc(md(n.d)+' '+(n.title||''))).slice(0,3).join(', ') : ''; })()}</small></a>${l.src==='drive'?'':`<button class="xbtn" type="button" data-del="${esc(l.id)}" aria-label="${esc(l.title)} 삭제">삭제</button>`}</div>`).join('') : '<p class="empty">아직 없습니다.</p>') + '</section>';
-  }).join('') || '<p class="empty">아직 등록된 자료가 없습니다.</p>';
-  $('#view').innerHTML = h;
+      (L.length ? L.map(l=>`<div class="lrow"><a href="${esc(l.url)}" target="_blank" rel="noopener"><b>${l.kind==='folder'?'📁 ':''}${esc(l.title)} ↗</b><small>${l.kind==='folder'?'폴더':l.src==='drive'?'드라이브 파일':esc(host(l.url))}${l.memo?' · '+esc(l.memo):''}${(()=>{ const ev = Object.values(notesMap).filter(n => (n.links||[]).includes(l.id) && n.d); return ev.length ? ' · 연결 일정 ' + ev.map(n => esc(md(n.d)+' '+(n.title||''))).slice(0,3).join(', ') : ''; })()}</small></a>${l.src==='drive'?'':`<button class="xbtn" type="button" data-del="${esc(l.id)}" aria-label="${esc(l.title)} 삭제">삭제</button>`}</div>`).join('') : `<p class="empty">${fo?'아직 주제 폴더가 없습니다. 폴더를 열어 주제별 폴더를 만들어 주세요.':'아직 없습니다.'}</p>`) + (loose && !q ? `<p class="empty" style="margin-top:8px">폴더 없이 바로 올린 파일 ${loose}개 · <a class="linkb" href="${esc(fld(c))}" target="_blank" rel="noopener">폴더에서 보기 ↗</a></p>` : '') + '</section>';
+  }).join('') || `<p class="empty">${linkQ.trim()?'찾는 자료가 없습니다.':'아직 등록된 자료가 없습니다.'}</p>`;
+  $('#view').innerHTML = h + `<div id="lList">${listHtml()}</div>`;
   $('#lNew').onclick = () => { linkAdding = true; renderLinks(); $('#lTitle').focus(); };
+  $('#lQ').oninput = e => { linkQ = e.target.value; $('#lList').innerHTML = listHtml(); bindDel(); };
   if($('#lForm')){
     $('#lCancel').onclick = () => { linkAdding = false; renderLinks(); };
     $('#lForm').onsubmit = async ev => { ev.preventDefault();
@@ -917,10 +920,11 @@ function renderLinks(){
       try{ await Store.add('links', {id:'l'+Date.now().toString(36), title, url, cat:$('#lCat').value, memo:$('#lMemo').value.trim(), by:myName(), at:stamp()}); linkAdding = false; renderLinks(); }
       catch(e){ $('#lMsg').textContent = '저장하지 못했습니다: ' + (e.message||e); } };
   }
-  $('#view').querySelectorAll('[data-del]').forEach(b => b.onclick = () => {
+  const bindDel = () => $('#view').querySelectorAll('[data-del]').forEach(b => b.onclick = () => {
     const id = b.dataset.del;
     if(b.dataset.sure){ Store.del('links', id).then(renderLinks).catch(e=>note('삭제하지 못했습니다: '+(e.message||e))); return; }
     b.dataset.sure = '1'; b.textContent = '정말 삭제'; b.style.borderColor = 'var(--red)'; b.style.color = 'var(--red)'; });
+  bindDel();
 }
 
 /* ===== 화면 전환 ===== */
@@ -935,7 +939,7 @@ function render(){
   shown = [];
   const tab = cal ? 'cal' : /^(task|edit)-/.test(view) ? 'tasks' : /^(post|pedit)-/.test(view) ? 'board' : view;
   document.querySelectorAll('nav.tabs a[id]').forEach(a => a.setAttribute('aria-current', a.id==='tab-'+tab ? 'page' : 'false'));
-  if(view==='home') renderHome(); else if(view==='board') renderBoard(); else if(view==='links') renderLinks();
+  if(view==='home') renderHome(); else if(view==='board') renderBoard(); else if(view==='links'){ const ae = document.activeElement; if(!(ae && (ae.id==='lQ' || ae.closest?.('#lForm')))) renderLinks(); }
   else if(view==='post-new'){ if(!$('#nForm')) renderPForm(null); } else if(view.startsWith('pedit-')){ if(!$('#nForm')) renderPForm(view.slice(6)); } else if(view.startsWith('post-')) renderPost(view.slice(5));
   else if(view==='week') renderWeek(); else if(view==='month') renderMonth(); else if(view==='tasks') renderTasks(); else if(view==='task-new'){ if(!$('#nForm')) renderForm(null); } else if(view.startsWith('edit-')){ if(!$('#nForm')) renderForm(view.slice(5)); } else renderTask(view.slice(5));
 }
