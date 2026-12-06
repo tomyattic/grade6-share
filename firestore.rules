@@ -23,9 +23,9 @@ service cloud.firestore {
       allow read: if allowed();
       allow create: if allowed() && request.resource.data.email == request.auth.token.email;
     }
-    // 업무(tasks), 직접 입력한 일정(events), 일정 의견·확인(notes), 3단계 게시판(requests)
+    // 업무(tasks), 직접 입력한 일정(events), 일정 의견·확인(notes), 소통 게시판(requests), 자료 모음(links)
     match /{col}/{docId} {
-      allow read, write: if allowed() && col in ['tasks', 'events', 'notes', 'requests'];
+      allow read, write: if allowed() && col in ['tasks', 'events', 'notes', 'requests', 'links'];
     }
   }
 }
