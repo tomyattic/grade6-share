@@ -141,7 +141,7 @@ main{max-width:1240px;margin:0 auto;padding:20px max(4vw,16px) 48px}
 .blk{margin:22px 0}
 .blk h3{font-size:18px;margin:0 0 10px;display:flex;justify-content:space-between;align-items:baseline}
 .blk h3 small{font-size:14px;color:var(--mute);font-weight:500}
-.checks{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:6px}
+.checks{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:6px}.checks.c8{grid-template-columns:repeat(8,minmax(0,1fr))}
 .ck{min-height:72px;border:2px solid var(--line);border-radius:2px;display:grid;place-items:center;align-content:center;gap:2px;padding:6px 2px}
 .ck b{font-size:16px}.ck small{font-size:11.5px;color:var(--mute);white-space:nowrap}
 .ck[aria-pressed=true]{border-color:var(--ink);background:var(--ink);color:var(--bg)}
@@ -171,6 +171,7 @@ main{max-width:1240px;margin:0 auto;padding:20px max(4vw,16px) 48px}
  .more{font-size:10.5px}.cell .num{font-size:15px}
  .fields{grid-template-columns:minmax(0,1fr)}
  .checks{grid-template-columns:repeat(3,minmax(0,1fr))}
+ .checks.c8{grid-template-columns:repeat(4,minmax(0,1fr))}
  .card-hd{padding:14px 16px}.card-bd{padding:14px 16px}
 }
 @media(prefers-reduced-motion:no-preference){.card{animation:up .18s ease-out}@keyframes up{from{transform:translateY(16px);opacity:0}}}
@@ -230,6 +231,7 @@ const CONFIG = {
     appId: "1:201824766317:web:5a89b7b21ad1f243aef264"
   },
   classes: ['1반','2반','3반','4반','5반','6반'],
+  specials: ['영어','과학'],               // 전담 선생님: members 문서의 name을 이 이름과 똑같이 적으면 연결됩니다
   weekStartsMonday: false         // false면 일요일부터 시작
 };
 /* ================================================ */
@@ -391,13 +393,14 @@ let curEv = null;
 const evKey = e => (e.gid ? 'g_' + e.gid : e.own ? 'e_' + e.id : 's_' + e.d + '_' + e.title).replace(/[^\w@.-]/g,'_').slice(0,300);
 function refreshEvParts(){
   if(!curEv || !$('#evChecks') || !$('#ov').classList.contains('on')) return;
-  const n = notesMap[evKey(curEv)] || {}, ck = n.checks || {}, mine = CONFIG.classes.includes(me.cls) ? me.cls : '';
-  const on = !!n.ask;
-  $('#evCkBlk').querySelector('h3').innerHTML = on ? `반별 확인 <small><span id="evCkCount"></span> · <button type="button" class="linkb" id="evAskOff">확인 칸 끄기</button></small>` : `<small style="margin-left:auto"><button type="button" class="btn" id="evAskOn">반별 확인 칸 만들기</button></small>`;
-  $('#evChecks').hidden = !on;
-  if(!on){ $('#evChecks').innerHTML = ''; }
-  else $('#evChecks').innerHTML = CONFIG.classes.map(c=>{ const x = ck[c]; return `<button type="button" class="ck" data-c="${esc(c)}" aria-pressed="${!!x}"${x?` title="${esc(x.by)} · ${esc(when(x.at))}"`:''}${c===mine?'':' disabled'}><b>${esc(c)}</b><small>${x?'확인함':c===mine?'눌러서 확인':'미확인'}</small></button>`; }).join('');
-  if(on) $('#evCkCount').textContent = `${Object.keys(ck).length} / ${CONFIG.classes.length}반 확인`;
+  const n = notesMap[evKey(curEv)] || {}, ck = n.checks || {};
+  const scope = n.ask === 'grade' ? 'grade' : n.ask ? 'class' : '';
+  const list = scope === 'grade' ? CONFIG.classes.concat(CONFIG.specials||[]) : CONFIG.classes, mine = list.includes(me.cls) ? me.cls : '';
+  const done = list.filter(c => ck[c]).length;
+  $('#evCkBlk').querySelector('h3').innerHTML = scope ? `${scope==='grade'?'학년 전체 확인':'학급 확인'} <small><span id="evCkCount"></span> · <button type="button" class="linkb" data-ask="">확인 칸 끄기</button></small>` : `<span>확인 칸 만들기</span><small style="display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end"><button type="button" class="btn" data-ask="grade">학년 전체 (담임+전담)</button><button type="button" class="btn" data-ask="class">학급 (1~6반)</button></small>`;
+  $('#evChecks').hidden = !scope; $('#evChecks').classList.toggle('c8', list.length > 6);
+  $('#evChecks').innerHTML = scope ? list.map(c=>{ const x = ck[c]; return `<button type="button" class="ck" data-c="${esc(c)}" aria-pressed="${!!x}"${x?` title="${esc(x.by)} · ${esc(when(x.at))}"`:''}${c===mine?'':' disabled'}><b>${esc(c)}</b><small>${x?'확인함':c===mine?'눌러서 확인':'미확인'}</small></button>`; }).join('') : '';
+  if(scope) $('#evCkCount').textContent = `${done} / ${list.length} 확인`;
   const cs = (n.comments||[]).slice().sort((a,b)=>a.at.localeCompare(b.at));
   $('#evCCount').textContent = cs.length ? `${cs.length}개` : '';
   $('#evCmts').innerHTML = cs.length ? cs.map(c=>`<div class="cmt"><div class="by"><b>${esc(c.by)}</b> · ${esc(when(c.at))}</div><p>${esc(c.text)}</p></div>`).join('') : '<p class="empty">아직 의견이 없습니다.</p>';
@@ -449,8 +452,8 @@ function openEv(e){
   if(curEv){
     const k = evKey(e), meta = {title:e.title, d:e.d, cal:e.cal||'', own:!!e.own};
     refreshEvParts();
-    $('#evCkBlk').addEventListener('click', ev => { const b = ev.target.closest('#evAskOn,#evAskOff'); if(!b) return; b.disabled = true;
-      Store.noteSet(k, meta, {ask: b.id==='evAskOn'}).then(refreshEvParts).catch(err=>note('저장하지 못했습니다: '+err.message)); });
+    $('#evCkBlk').addEventListener('click', ev => { const b = ev.target.closest('[data-ask]'); if(!b) return; b.disabled = true;
+      Store.noteSet(k, meta, {ask: b.dataset.ask || false}).then(refreshEvParts).catch(err=>note('저장하지 못했습니다: '+err.message)); });
     $('#evChecks').onclick = ev => { const b = ev.target.closest('[data-c]'); if(!b || b.disabled) return; const on = b.getAttribute('aria-pressed')==='true'; Store.noteCheck(k, meta, b.dataset.c, on ? null : {by:myName(),at:stamp()}).then(refreshEvParts).catch(err=>note('저장하지 못했습니다: '+err.message)); };
     $('#evCAdd').onclick = () => { const v = $('#evCText').value.trim(); if(!v) return; $('#evCText').value='';
       Store.noteComment(k, meta, {by:myName(),cls:me.cls,email:me.email,text:v,at:stamp()}).then(refreshEvParts).catch(err=>note('저장하지 못했습니다: '+err.message)); };
