@@ -310,11 +310,12 @@ async function firebaseStore(){
     start(cb){
       F.onSnapshot(col, s => { tasks = s.docs.map(d=>({id:d.id,...d.data()})); cb(); }, e => note('업무 목록을 불러오지 못했습니다. 허용된 계정인지 확인해 주세요.'));
       F.onSnapshot(F.collection(db,'events'), s => { myEvents = s.docs.map(d=>({id:d.id,...d.data()})); cb(); }, e => note('일정을 불러오지 못했습니다. Firestore 규칙을 다시 게시해 주세요.'));
-      F.onSnapshot(F.collection(db,'notes'), s => { notesMap = Object.fromEntries(s.docs.map(d=>[d.id, d.data()])); refreshEvParts(); if(curEv) markSeen(evKey(curEv)); cb(); }, e => {});
+      F.onSnapshot(F.collection(db,'notes'), s => { const mine = seenDocId(); notesMap = {}; s.docs.forEach(d => { if(d.id.startsWith('_seen_')){ if(d.id===mine) seenData = d.data(); } else notesMap[d.id] = d.data(); }); notesLoaded = true; refreshEvParts(); if(curEv) markSeen(evKey(curEv)); cb(); }, e => {});
     },
     async noteCheck(k, meta, cls, v){ await F.setDoc(F.doc(db,'notes',k), {...meta, checks:{[cls]: v===null ? F.deleteField() : v}}, {merge:true}); },
     async noteComment(k, meta, c){ await F.setDoc(F.doc(db,'notes',k), {...meta, comments:F.arrayUnion(c)}, {merge:true}); },
     async noteSet(k, meta, f){ await F.setDoc(F.doc(db,'notes',k), {...meta, ...f}, {merge:true}); },
+    seenSave(id, v){ F.setDoc(F.doc(db,'notes',id), {all:v.all||'', each:v.each||{}}).catch(()=>{}); },
     async evCreate(e){ const {id,...rest} = e; await F.setDoc(F.doc(db,'events',id), rest); },
     async evPatch(id,f){ await F.updateDoc(F.doc(db,'events',id), f); },
     async evRemove(id){ await F.deleteDoc(F.doc(db,'events',id)); },
@@ -411,9 +412,14 @@ function refreshEvParts(){
 /* 새 의견 알림: 페이지의 「새 의견」 버튼 (휴대폰 알림은 앱 단계에서) */
 const fromOther = c => c.email ? c.email.toLowerCase() !== String(me.email||'').toLowerCase() : c.by !== myName();
 const seenKey = () => 'gs-seen-' + (me.email || 'local');
-const seenAt = k => { const g = ls.get(seenKey(), ''), m = ls.get(seenKey()+'-each', {})[k] || ''; return m > g ? m : g; };
+/* 읽음 기록: 같은 계정이면 학교 PC·휴대폰이 함께 쓰도록 Firestore notes/_seen_이메일 에 저장 */
+let seenData = null, notesLoaded = false;
+const seenDocId = () => '_seen_' + String(me.email||'local').toLowerCase().replace(/[^\w@.-]/g,'_');
+const getSeen = () => seenData || {all: ls.get(seenKey(), ''), each: ls.get(seenKey()+'-each', {})};
+function saveSeen(v){ seenData = v; ls.set(seenKey(), v.all); ls.set(seenKey()+'-each', v.each); Store.seenSave?.(seenDocId(), v); }
+const seenAt = k => { const v = getSeen(), g = v.all || '', m = (v.each||{})[k] || ''; return m > g ? m : g; };
 const nowSec = () => stamp() + ':' + pad(new Date().getSeconds());
-function markSeen(k){ if(!newIn(k)) return; const m = ls.get(seenKey()+'-each', {}); m[k] = nowSec(); ls.set(seenKey()+'-each', m); updateBell(); if(['week','month','tasks'].includes(view)) render(); }
+function markSeen(k){ if(!newIn(k)) return; const v = getSeen(); saveSeen({all:v.all, each:{...(v.each||{}), [k]:nowSec()}}); updateBell(); if(['week','month','tasks'].includes(view)) render(); }
 function newIn(k){ const s = seenAt(k), list = k.startsWith('task:') ? (tasks.find(t=>'task:'+t.id===k)?.comments) : notesMap[k]?.comments; return (list||[]).filter(c => c.at > s && fromOther(c)).length; }
 const hasNew = e => { const t = taskOf(e); return newIn(t ? 'task:'+t.id : evKey(e)) > 0; };
 function unread(){
@@ -424,7 +430,8 @@ function unread(){
 }
 function updateBell(){
   const b = $('#bellBtn'); if(!me.email && Store !== Local){ b.hidden = true; return; }
-  if(!ls.get(seenKey(), '')) ls.set(seenKey(), stamp());
+  if(Store !== Local && !notesLoaded){ b.hidden = true; return; }
+  if(!getSeen().all) saveSeen({all:nowSec(), each:{}});
   const n = unread().length; b.hidden = false; b.innerHTML = '새 의견' + (n ? `<span class="badge">${n>99?'99+':n}</span>` : ''); b.setAttribute('aria-label', n ? `새 의견 ${n}개` : '새 의견 없음');
 }
 function openBell(){
@@ -432,7 +439,7 @@ function openBell(){
   card.style.setProperty('--c', 'var(--ink)');
   card.innerHTML = `<div class="card-hd"><div><span class="tag">알림</span><h2 id="evTitle">새 의견 ${list.length}개</h2></div></div><div class="card-bd">${list.length ? `<div class="nlist">${list.map((c,i)=>`<button type="button" data-n="${i}"><div class="by"><b>${esc(c.by)}</b> · ${esc(when(c.at))} · ${esc(c.task?'업무':'일정')}</div><b>${esc(c.title||'')}</b><p>${esc(c.text)}</p></button>`).join('')}</div>` : '<p class="empty">새로 올라온 의견이 없습니다.</p>'}</div><div class="card-ft"><button class="btn" id="bellRead" type="button" style="margin-right:auto">모두 읽음</button><button class="btn" id="closeEv" type="button">닫기</button></div>`;
   $('#ov').classList.add('on'); $('#ov').dataset.form = ''; $('#closeEv').focus();
-  $('#bellRead').onclick = () => { ls.set(seenKey(), nowSec()); ls.set(seenKey()+'-each', {}); updateBell(); closeEv(); render(); };
+  $('#bellRead').onclick = () => { saveSeen({all:nowSec(), each:{}}); updateBell(); closeEv(); render(); };
   card.querySelector('.nlist')?.addEventListener('click', ev => { const b = ev.target.closest('[data-n]'); if(!b) return; const c = list[+b.dataset.n];
     if(c.task){ closeEv(); location.hash = 'task-' + c.task; return; }
     const e = allEvents().find(x => evKey(x) === c.key);
@@ -716,7 +723,7 @@ async function boot(){
   fb = await firebaseStore();
   $('#loginBtn').onclick = () => (fb.auth.currentUser ? loadCalendar(true) : login()).catch(e=>note('로그인하지 못했습니다: '+(e.code||e.message)));
   fb.A.onAuthStateChanged(fb.auth, async u => {
-    if(!u){ $('#bellBtn').hidden = true; $('#myCls').closest('label').hidden = false; $('#whoText').textContent = '로그인해 주세요'; $('#loginBtn').textContent = '구글 계정으로 로그인'; tasks = []; calEvents = []; renderCalToggles(); note('구글 계정으로 로그인해 주세요.'); render(); return; }
+    if(!u){ $('#bellBtn').hidden = true; seenData = null; notesLoaded = false; $('#myCls').closest('label').hidden = false; $('#whoText').textContent = '로그인해 주세요'; $('#loginBtn').textContent = '구글 계정으로 로그인'; tasks = []; calEvents = []; renderCalToggles(); note('구글 계정으로 로그인해 주세요.'); render(); return; }
     if(!(await allowed(u.email))){ await fb.A.signOut(fb.auth); note('등록되지 않은 계정입니다. 6학년 업무 공유 관리자에게 등록을 요청해 주세요.'); return; }
     me.name = u.displayName || ''; me.email = u.email;
     const mc = memberInfo && typeof memberInfo.name==='string' ? memberInfo.name.trim() : '';
